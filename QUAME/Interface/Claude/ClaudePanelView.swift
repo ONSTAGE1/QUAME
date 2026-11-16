@@ -47,7 +47,7 @@ struct ClaudePanelView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkles").foregroundStyle(Theme.gold)
+            Image(systemName: "sparkles").foregroundStyle(Theme.accent)
             Text("Claude")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
@@ -164,9 +164,9 @@ struct ClaudePanelView: View {
         case .user:
             Text(entry.text)
                 .font(.system(size: 12))
-                .foregroundStyle(Color.black)
+                .foregroundStyle(Theme.textPrimary)
                 .padding(8)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.gold))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.buttonFill))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .textSelection(.enabled)
         case .assistant:
@@ -182,7 +182,7 @@ struct ClaudePanelView: View {
         case .notice:
             Text(entry.text)
                 .font(.system(size: 11))
-                .foregroundStyle(Theme.gold)
+                .foregroundStyle(Theme.accent)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
@@ -193,7 +193,7 @@ struct ClaudePanelView: View {
             Text("CLAUDE WANTS TO MAKE A CHANGE")
                 .font(.system(size: 9, weight: .semibold))
                 .tracking(1.2)
-                .foregroundStyle(Theme.gold)
+                .foregroundStyle(Theme.accent)
             Text(confirmation.description)
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textPrimary)
@@ -208,7 +208,7 @@ struct ClaudePanelView: View {
         }
         .padding(12)
         .background(Theme.panelRaised)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.gold).frame(height: 2) }
+        .overlay(alignment: .top) { Rectangle().fill(Theme.warning).frame(height: 2) }
     }
 
     private var queue: some View {
@@ -216,7 +216,7 @@ struct ClaudePanelView: View {
             Text("REQUESTS FROM AN EXTERNAL CLAUDE (MCP)")
                 .font(.system(size: 9, weight: .semibold))
                 .tracking(1.2)
-                .foregroundStyle(Theme.gold)
+                .foregroundStyle(Theme.accent)
             ForEach(claude.queuedRequests) { request in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(request.description)
@@ -253,7 +253,7 @@ struct ClaudePanelView: View {
                 Button(action: submit) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.system(size: 22))
-                        .foregroundStyle(input.trimmingCharacters(in: .whitespaces).isEmpty ? Theme.textTertiary : Theme.gold)
+                        .foregroundStyle(input.trimmingCharacters(in: .whitespaces).isEmpty ? Theme.textTertiary : Theme.accent)
                 }
                 .buttonStyle(.plain)
                 .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)

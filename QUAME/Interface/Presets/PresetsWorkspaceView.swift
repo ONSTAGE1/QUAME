@@ -6,6 +6,7 @@ import QuamePresets
 /// The Presets workspace: browse presets previewed on the current photograph,
 /// apply them at any strength to one or many photographs, and manage them.
 struct PresetsWorkspaceView: View {
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var library: LibraryViewModel
     @EnvironmentObject private var develop: DevelopViewModel
     @EnvironmentObject private var presets: PresetsViewModel
@@ -19,13 +20,23 @@ struct PresetsWorkspaceView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.background)
             } else {
-                HSplitView {
-                    categories
-                        .frame(minWidth: 160, idealWidth: 190, maxWidth: 260)
-                    centre
-                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-                    PresetActionPanel()
-                        .frame(minWidth: 280, idealWidth: 320, maxWidth: 440)
+                VStack(spacing: 0) {
+                    HSplitView {
+                        if appState.showLeftPanel {
+                            categories
+                                .frame(minWidth: 180, idealWidth: 210, maxWidth: 280)
+                        }
+                        centre
+                            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                        if appState.showRightPanel {
+                            PresetActionPanel()
+                                .frame(minWidth: 280, idealWidth: 320, maxWidth: 440)
+                        }
+                    }
+                    if appState.showFilmstrip {
+                        FilmstripView()
+                            .frame(height: FilmstripView.height)
+                    }
                 }
             }
         }
@@ -64,10 +75,10 @@ struct PresetsWorkspaceView: View {
                                 .foregroundStyle(Theme.textTertiary)
                         }
                         .font(.system(size: 12))
-                        .foregroundStyle(isSelected ? Theme.gold : Theme.textPrimary)
+                        .foregroundStyle(isSelected ? Theme.accent : Theme.textPrimary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Theme.goldMuted : Color.clear))
+                        .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Theme.selection : Color.clear))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -99,13 +110,13 @@ struct PresetsWorkspaceView: View {
                             HStack(spacing: 5) {
                                 Text(preset.name)
                                     .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                                    .foregroundStyle(isSelected ? Theme.gold : Theme.textPrimary)
+                                    .foregroundStyle(isSelected ? Theme.accent : Theme.textPrimary)
                                     .lineLimit(1)
                                 Spacer(minLength: 2)
                                 if let camera = preset.cameraModel {
                                     Image(systemName: "camera")
                                         .font(.system(size: 9))
-                                        .foregroundStyle(Theme.gold)
+                                        .foregroundStyle(Theme.accent)
                                         .help("Profile for \(camera)")
                                 }
                                 if !preset.isBuiltIn {
@@ -117,7 +128,7 @@ struct PresetsWorkspaceView: View {
                         }
                         .padding(8)
                         .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Theme.panelRaised : Theme.cell.opacity(0.4)))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(isSelected ? Theme.gold : Color.clear, lineWidth: 2))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(isSelected ? Theme.accent : Color.clear, lineWidth: 2))
                         .contentShape(Rectangle())
                         .onTapGesture { presets.selectedID = preset.id }
                     }
@@ -125,9 +136,6 @@ struct PresetsWorkspaceView: View {
                 .padding(14)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Rectangle().fill(Theme.divider).frame(height: 1)
-            FilmstripView()
-                .frame(height: 84)
         }
         .background(Theme.background)
     }
@@ -145,7 +153,7 @@ private struct PresetActionPanel: View {
                 if let message = presets.message {
                     Text(message)
                         .font(.system(size: 11))
-                        .foregroundStyle(Theme.gold)
+                        .foregroundStyle(Theme.accent)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 apply

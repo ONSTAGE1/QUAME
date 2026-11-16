@@ -34,7 +34,7 @@ struct BrushCanvasView: View {
                     for point in current.dropFirst() { path.addLine(to: point) }
                     if current.count == 1 { path.addLine(to: first) }
                 }
-                .stroke(Theme.gold.opacity(0.55), style: StrokeStyle(lineWidth: radius * 2, lineCap: .round, lineJoin: .round))
+                .stroke(Theme.accent.opacity(0.55), style: StrokeStyle(lineWidth: radius * 2, lineCap: .round, lineJoin: .round))
                 .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
@@ -85,11 +85,11 @@ struct CompareSliderView: View {
                             .frame(width: max(dividerX, 0), height: geometry.size.height)
                     }
                 Rectangle()
-                    .fill(Theme.gold)
+                    .fill(Theme.accent)
                     .frame(width: 2, height: frame.height)
                     .position(x: dividerX, y: frame.midY)
                 Circle()
-                    .fill(Theme.gold)
+                    .fill(Theme.accent)
                     .frame(width: 26, height: 26)
                     .overlay(Image(systemName: "arrow.left.and.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.black))
                     .position(x: dividerX, y: frame.midY)
@@ -112,7 +112,7 @@ struct CompareSliderView: View {
         Text(text)
             .font(.system(size: 9, weight: .semibold))
             .tracking(1.3)
-            .foregroundStyle(Theme.gold)
+            .foregroundStyle(Theme.accent)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(Capsule().fill(Theme.panel.opacity(0.85)))

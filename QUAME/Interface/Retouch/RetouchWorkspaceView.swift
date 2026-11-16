@@ -75,6 +75,7 @@ enum RetouchKind {
 }
 
 struct RetouchWorkspaceView: View {
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var library: LibraryViewModel
     @EnvironmentObject private var develop: DevelopViewModel
     let kind: RetouchKind
@@ -93,11 +94,19 @@ struct RetouchWorkspaceView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.background)
             } else {
-                HSplitView {
-                    centre
-                        .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
-                    RetouchPanel(kind: kind)
-                        .frame(minWidth: 280, idealWidth: 320, maxWidth: 440)
+                VStack(spacing: 0) {
+                    HSplitView {
+                        centre
+                            .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+                        if appState.showRightPanel {
+                            RetouchPanel(kind: kind)
+                                .frame(minWidth: 290, idealWidth: 330, maxWidth: 440)
+                        }
+                    }
+                    if appState.showFilmstrip {
+                        FilmstripView()
+                            .frame(height: FilmstripView.height)
+                    }
                 }
             }
         }
@@ -135,7 +144,8 @@ struct RetouchWorkspaceView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 38)
-            .background(Theme.panelRaised.opacity(0.6))
+            .background(Theme.panel)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 1) }
             Rectangle().fill(Theme.divider).frame(height: 1)
 
             ZStack {
@@ -157,9 +167,6 @@ struct RetouchWorkspaceView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Rectangle().fill(Theme.divider).frame(height: 1)
-            FilmstripView()
-                .frame(height: 84)
         }
         .background(Theme.background)
     }
@@ -173,6 +180,9 @@ private struct RetouchPanel: View {
 
     var body: some View {
         ScrollView {
+            CollapsibleSection("Histogram") {
+                HistogramView(image: develop.previewImage, photo: develop.photo)
+            }
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
@@ -242,7 +252,7 @@ private struct RetouchPanel: View {
                         Button("Clear") { develop.clearStrokes(layer) }
                             .buttonStyle(.plain)
                             .font(.system(size: 10))
-                            .foregroundStyle(Theme.gold)
+                            .foregroundStyle(Theme.accent)
                     }
                 }
             }
@@ -252,7 +262,7 @@ private struct RetouchPanel: View {
             if develop.activeBrush != nil {
                 Text("Painting: the whole photograph is shown uncropped. Each stroke can be undone with ⌘Z.")
                     .font(.system(size: 10))
-                    .foregroundStyle(Theme.gold)
+                    .foregroundStyle(Theme.accent)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -276,7 +286,7 @@ private struct RetouchPanel: View {
             .disabled(others.isEmpty)
             Text(batchMessage ?? "Select several photographs in the filmstrip (⌘-click or ⇧-click) to retouch them together.")
                 .font(.system(size: 10))
-                .foregroundStyle(batchMessage == nil ? Theme.textTertiary : Theme.gold)
+                .foregroundStyle(batchMessage == nil ? Theme.textTertiary : Theme.accent)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

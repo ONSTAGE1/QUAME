@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The main window: top bar, navigation sidebar and the active workspace.
+/// The main window: module bar, the active module between collapsible side
+/// panels, and a status line.
 struct RootView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var library: LibraryViewModel
@@ -13,11 +14,14 @@ struct RootView: View {
             TopBar()
             Rectangle().fill(Theme.divider).frame(height: 1)
             HStack(spacing: 0) {
-                SidebarView()
-                    .frame(width: 216)
-                Rectangle().fill(Theme.divider).frame(width: 1)
+                if appState.workspace.hasSidePanels {
+                    PanelEdgeToggle(edge: .leading, isShown: $appState.showLeftPanel)
+                }
                 workspaceContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if appState.workspace.hasSidePanels {
+                    PanelEdgeToggle(edge: .trailing, isShown: $appState.showRightPanel)
+                }
                 if appState.showClaude {
                     Rectangle().fill(Theme.divider).frame(width: 1)
                     ClaudePanelView()
@@ -27,6 +31,7 @@ struct RootView: View {
             StatusBar()
         }
         .background(Theme.background)
+        .tint(Theme.textSecondary)
         .onAppear {
             // A newly imported session is analysed automatically, on this Mac.
             library.onPhotosImported = { photos in
@@ -34,6 +39,15 @@ struct RootView: View {
                 culling.analyze(photos)
             }
             keyboard.start { event in
+                // Panel shortcuts work in every module.
+                switch event.keyCode {
+                case 48 where !event.modifierFlags.contains(.shift):           // Tab
+                    appState.toggleSidePanels(); return true
+                case 98: appState.showLeftPanel.toggle(); return true         // F7
+                case 100: appState.showRightPanel.toggle(); return true       // F8
+                case 97: appState.showFilmstrip.toggle(); return true         // F6
+                default: break
+                }
                 switch appState.workspace {
                 case .library:
                     return library.handleKey(event)
@@ -103,159 +117,127 @@ struct RootView: View {
     }
 }
 
-/// Top navigation bar: product mark, workspace title, search and import.
+/// The module bar: QUAME's name on the left, the module picker on the right.
 struct TopBar: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var library: LibraryViewModel
+    @State private var hovered: Workspace?
+
+    private let modules = Workspace.allCases.filter { $0 != .settings }
 
     var body: some View {
-        HStack(spacing: 16) {
-            Text("QUAME")
-                .font(.system(size: 15, weight: .semibold))
-                .tracking(5)
-                .foregroundStyle(Theme.gold)
-                .frame(width: 184, alignment: .leading)
-
-            Text(appState.workspace.title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Theme.textPrimary)
-
-            Spacer()
-
-            Button {
-                appState.showClaude.toggle()
-            } label: {
-                Label("Claude", systemImage: "sparkles")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(appState.showClaude ? Theme.gold : Theme.textSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(appState.showClaude ? Theme.goldMuted : Color.clear))
+        HStack(alignment: .center, spacing: 18) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("QUAME")
+                    .font(.system(size: 21, weight: .light))
+                    .tracking(4)
+                    .foregroundStyle(Theme.textSecondary)
+                activity
             }
-            .buttonStyle(.plain)
-            .help("Show or hide the optional Claude assistant")
-
-            if appState.workspace == .library {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(Theme.textTertiary)
-                    TextField("Search name, folder, camera, lens", text: $library.filter.searchText)
-                        .textFieldStyle(.plain)
-                        .foregroundStyle(Theme.textPrimary)
-                    if !library.filter.searchText.isEmpty {
-                        Button {
-                            library.filter.searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(Theme.textTertiary)
-                        }
-                        .buttonStyle(.plain)
-                    }
+            Spacer(minLength: 20)
+            ViewThatFits(in: .horizontal) {
+                moduleRow(fontSize: 15)
+                moduleRow(fontSize: 13)
+                moduleRow(fontSize: 11)
+            }
+            HStack(spacing: 12) {
+                iconButton("sparkles", isOn: appState.showClaude, help: "Claude assistant (optional)") {
+                    appState.showClaude.toggle()
                 }
-                .font(.system(size: 12))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(width: 300)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.panelRaised))
-
-                Button {
-                    library.presentImportPanel()
-                } label: {
-                    Label("Import", systemImage: "square.and.arrow.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.gold))
+                iconButton("gearshape", isOn: appState.workspace == .settings, help: "Settings") {
+                    appState.workspace = .settings
                 }
-                .buttonStyle(.plain)
-                .disabled(library.importStatus != nil)
-                .help("Import photographs or folders (⇧⌘I)")
             }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 46)
-        .background(Theme.panel)
+        .padding(.horizontal, 20)
+        .frame(height: 52)
+        .background(Theme.chrome)
     }
-}
 
-/// Left navigation panel listing the ten workspaces.
-struct SidebarView: View {
-    @EnvironmentObject private var appState: AppState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            SectionHeading(title: "Workspaces")
-                .padding(.horizontal, 14)
-                .padding(.top, 14)
-                .padding(.bottom, 6)
-            ForEach(Workspace.allCases) { workspace in
-                SidebarRow(workspace: workspace, isSelected: appState.workspace == workspace) {
-                    appState.workspace = workspace
-                }
+    /// Import progress, under the name, while an import runs.
+    @ViewBuilder
+    private var activity: some View {
+        if let status = library.importStatus {
+            HStack(spacing: 6) {
+                ProgressView(value: Double(status.completed), total: Double(max(status.total, 1)))
+                    .progressViewStyle(.linear)
+                    .tint(Theme.textSecondary)
+                    .frame(width: 90)
+                Text(status.total > 0 ? "Importing \(status.completed) of \(status.total)" : "Scanning…")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textTertiary)
+                Button("Cancel") { library.cancelImport() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textSecondary)
             }
-            Spacer()
-            Text("Your Vision. Your Workflow. Your Edit.")
-                .font(.system(size: 10))
-                .foregroundStyle(Theme.textTertiary)
-                .padding(14)
         }
-        .frame(maxHeight: .infinity)
-        .background(Theme.panel)
     }
-}
 
-private struct SidebarRow: View {
-    let workspace: Workspace
-    let isSelected: Bool
-    let action: () -> Void
+    private func moduleRow(fontSize: CGFloat) -> some View {
+        HStack(spacing: fontSize * 0.55) {
+            ForEach(Array(modules.enumerated()), id: \.element) { index, module in
+                if index > 0 {
+                    Text("|")
+                        .font(.system(size: fontSize, weight: .light))
+                        .foregroundStyle(Theme.textTertiary.opacity(0.6))
+                }
+                let isActive = appState.workspace == module
+                Text(module.moduleName)
+                    .font(.system(size: fontSize, weight: isActive ? .regular : .light))
+                    .foregroundStyle(isActive ? Theme.accent : (hovered == module ? Theme.textPrimary : Theme.textTertiary))
+                    .fixedSize()
+                    .contentShape(Rectangle())
+                    .onHover { inside in hovered = inside ? module : (hovered == module ? nil : hovered) }
+                    .onTapGesture { appState.workspace = module }
+                    .help(module.title)
+            }
+        }
+    }
 
-    var body: some View {
+    private func iconButton(_ systemImage: String, isOn: Bool, help: String,
+                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: workspace.systemImage)
-                    .font(.system(size: 13))
-                    .frame(width: 18)
-                Text(workspace.title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                Spacer()
-                if !workspace.isAvailable, let module = workspace.module {
-                    Text("P\(module.phase)")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.textTertiary)
-                        .help("Planned for Phase \(module.phase)")
-                }
-            }
-            .foregroundStyle(isSelected ? Theme.gold : (workspace.isAvailable ? Theme.textPrimary : Theme.textSecondary))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Theme.goldMuted : Color.clear))
-            .contentShape(Rectangle())
+            Image(systemName: systemImage)
+                .font(.system(size: 14))
+                .foregroundStyle(isOn ? Theme.accent : Theme.textTertiary)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 6)
+        .help(help)
     }
 }
 
-/// Bottom status line: import progress and the most recent notice.
+/// A thin strip at the window edge that shows or hides a side panel.
+struct PanelEdgeToggle: View {
+    let edge: HorizontalEdge
+    @Binding var isShown: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) { isShown.toggle() }
+        } label: {
+            Image(systemName: "triangle.fill")
+                .font(.system(size: 6))
+                // Points the way the panel will move.
+                .rotationEffect(.degrees((edge == .leading) == isShown ? -90 : 90))
+                .foregroundStyle(Theme.textTertiary)
+                .frame(width: 12)
+                .frame(maxHeight: .infinity)
+                .background(Theme.chrome)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isShown ? "Hide panel" : "Show panel")
+    }
+}
+
+/// Bottom status line: the most recent notice and the photograph count.
 struct StatusBar: View {
     @EnvironmentObject private var library: LibraryViewModel
 
     var body: some View {
         HStack(spacing: 10) {
-            if let status = library.importStatus {
-                ProgressView(value: Double(status.completed), total: Double(max(status.total, 1)))
-                    .progressViewStyle(.linear)
-                    .tint(Theme.gold)
-                    .frame(width: 180)
-                Text(status.total > 0
-                     ? "Importing \(status.completed) of \(status.total) · \(status.fileName)"
-                     : status.fileName)
-                    .lineLimit(1)
-                Button("Cancel") { library.cancelImport() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.gold)
-            } else if let notice = library.notice {
+            if let notice = library.notice {
                 Text(notice).lineLimit(1)
                 Button {
                     library.notice = nil
@@ -267,10 +249,10 @@ struct StatusBar: View {
             Spacer()
             Text("\(library.photos.count) of \(library.totalCount) photographs")
         }
-        .font(.system(size: 11))
-        .foregroundStyle(Theme.textSecondary)
+        .font(.system(size: 10))
+        .foregroundStyle(Theme.textTertiary)
         .padding(.horizontal, 14)
-        .frame(height: 26)
-        .background(Theme.panel)
+        .frame(height: 20)
+        .background(Theme.chrome)
     }
 }

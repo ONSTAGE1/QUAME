@@ -15,7 +15,7 @@ struct RatingControl: View {
                 } label: {
                     Image(systemName: value <= rating ? "star.fill" : "star")
                         .font(.system(size: starSize))
-                        .foregroundStyle(value <= rating ? Theme.gold : Theme.textTertiary)
+                        .foregroundStyle(value <= rating ? Theme.textPrimary : Theme.textTertiary.opacity(0.7))
                 }
                 .buttonStyle(.plain)
                 .help("\(value) star\(value == 1 ? "" : "s")")
@@ -33,7 +33,7 @@ struct RatingBadge: View {
             ForEach(0..<max(rating, 0), id: \.self) { _ in
                 Image(systemName: "star.fill")
                     .font(.system(size: 8))
-                    .foregroundStyle(Theme.gold)
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
     }

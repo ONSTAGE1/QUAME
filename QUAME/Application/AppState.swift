@@ -1,7 +1,7 @@
 import SwiftUI
 import QuameModules
 
-/// The ten QUAME workspaces shown in the navigation sidebar.
+/// The ten QUAME workspaces (modules), chosen in the module picker.
 enum Workspace: String, CaseIterable, Identifiable {
     case library, develop, culling, portrait, hair, fabric, magic, presets, export, settings
 
@@ -19,6 +19,18 @@ enum Workspace: String, CaseIterable, Identifiable {
         case .presets: return "Presets"
         case .export: return "Export"
         case .settings: return "Settings"
+        }
+    }
+
+    /// The name shown in the module picker.
+    var moduleName: String {
+        switch self {
+        case .culling: return "Cull"
+        case .portrait: return "Portrait"
+        case .hair: return "Hair"
+        case .fabric: return "Fabric"
+        case .magic: return "Magic"
+        default: return title
         }
     }
 
@@ -50,6 +62,14 @@ enum Workspace: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Modules laid out with left and right panels around the photograph.
+    var hasSidePanels: Bool {
+        switch self {
+        case .export, .settings: return false
+        default: return true
+        }
+    }
+
     var isAvailable: Bool {
         module.map { $0.status == .available } ?? true
     }
@@ -60,6 +80,17 @@ final class AppState: ObservableObject {
     @Published var workspace: Workspace = .library
     /// Whether the optional Claude panel is open.
     @Published var showClaude = false
+    /// Side panels and filmstrip, hidden with Tab (both side panels), F7
+    /// (left), F8 (right) and F6 (filmstrip) for a larger view.
+    @Published var showLeftPanel = true
+    @Published var showRightPanel = true
+    @Published var showFilmstrip = true
+
+    func toggleSidePanels() {
+        let show = !(showLeftPanel || showRightPanel)
+        showLeftPanel = show
+        showRightPanel = show
+    }
 }
 
 /// Locations of everything QUAME stores. All of it is inside the user's

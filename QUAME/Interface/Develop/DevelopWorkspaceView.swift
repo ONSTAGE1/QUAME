@@ -1,8 +1,11 @@
 import SwiftUI
 import QuameCatalogue
 
-/// The Develop workspace: history, preview, adjustments and filmstrip.
+/// The Develop module: navigator and history on the left, the photograph
+/// with a toolbar beneath, histogram and adjustments on the right, and the
+/// filmstrip along the bottom.
 struct DevelopWorkspaceView: View {
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var library: LibraryViewModel
     @EnvironmentObject private var develop: DevelopViewModel
 
@@ -12,7 +15,7 @@ struct DevelopWorkspaceView: View {
                 VStack(spacing: 10) {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 40, weight: .thin))
-                        .foregroundStyle(Theme.gold.opacity(0.7))
+                        .foregroundStyle(Theme.accent.opacity(0.7))
                     Text("Import photographs in the Library to start developing.")
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.textSecondary)
@@ -20,13 +23,23 @@ struct DevelopWorkspaceView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.background)
             } else {
-                HSplitView {
-                    HistoryPanel()
-                        .frame(minWidth: 160, idealWidth: 200, maxWidth: 300)
-                    centre
-                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-                    DevelopAdjustmentPanel()
-                        .frame(minWidth: 270, idealWidth: 310, maxWidth: 420)
+                VStack(spacing: 0) {
+                    HSplitView {
+                        if appState.showLeftPanel {
+                            HistoryPanel()
+                                .frame(minWidth: 200, idealWidth: 240, maxWidth: 340)
+                        }
+                        centre
+                            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                        if appState.showRightPanel {
+                            DevelopAdjustmentPanel()
+                                .frame(minWidth: 290, idealWidth: 330, maxWidth: 440)
+                        }
+                    }
+                    if appState.showFilmstrip {
+                        FilmstripView()
+                            .frame(height: FilmstripView.height)
+                    }
                 }
             }
         }
@@ -38,8 +51,6 @@ struct DevelopWorkspaceView: View {
 
     private var centre: some View {
         VStack(spacing: 0) {
-            toolbar
-            Rectangle().fill(Theme.divider).frame(height: 1)
             ZStack {
                 Theme.background
                 if let image = develop.previewImage {
@@ -66,7 +77,7 @@ struct DevelopWorkspaceView: View {
                         Text("BEFORE")
                             .font(.system(size: 10, weight: .semibold))
                             .tracking(1.5)
-                            .foregroundStyle(Theme.gold)
+                            .foregroundStyle(Theme.accent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(Capsule().fill(Theme.panel.opacity(0.85)))
@@ -76,9 +87,7 @@ struct DevelopWorkspaceView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Rectangle().fill(Theme.divider).frame(height: 1)
-            FilmstripView()
-                .frame(height: 84)
+            toolbar
         }
         .background(Theme.background)
     }
@@ -93,7 +102,7 @@ struct DevelopWorkspaceView: View {
                 Text("EDITED")
                     .font(.system(size: 9, weight: .semibold))
                     .tracking(1.2)
-                    .foregroundStyle(Theme.gold)
+                    .foregroundStyle(Theme.accent)
             }
             Spacer()
             Toggle(isOn: $develop.showBefore) {
@@ -110,7 +119,8 @@ struct DevelopWorkspaceView: View {
             .help("Crop tool (R)")
         }
         .padding(.horizontal, 12)
-        .frame(height: 38)
-        .background(Theme.panelRaised.opacity(0.6))
+        .frame(height: 32)
+        .background(Theme.panel)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.divider).frame(height: 1) }
     }
 }

@@ -16,7 +16,7 @@ struct CullingWorkspaceView: View {
                 VStack(spacing: 10) {
                     Image(systemName: "checkmark.seal")
                         .font(.system(size: 40, weight: .thin))
-                        .foregroundStyle(Theme.gold.opacity(0.7))
+                        .foregroundStyle(Theme.accent.opacity(0.7))
                     Text("Import a session in the Library to start culling.")
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.textSecondary)
@@ -25,12 +25,16 @@ struct CullingWorkspaceView: View {
                 .background(Theme.background)
             } else {
                 HSplitView {
-                    CullingSidebar()
-                        .frame(minWidth: 220, idealWidth: 250, maxWidth: 340)
+                    if appState.showLeftPanel {
+                        CullingSidebar()
+                            .frame(minWidth: 220, idealWidth: 250, maxWidth: 340)
+                    }
                     centre
                         .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
-                    CullingDetailPanel()
-                        .frame(minWidth: 260, idealWidth: 300, maxWidth: 420)
+                    if appState.showRightPanel {
+                        CullingDetailPanel()
+                            .frame(minWidth: 260, idealWidth: 300, maxWidth: 420)
+                    }
                 }
             }
         }
@@ -45,7 +49,7 @@ struct CullingWorkspaceView: View {
                 Text("\(culling.visiblePhotos.count) photograph\(culling.visiblePhotos.count == 1 ? "" : "s")")
                     .foregroundStyle(Theme.textSecondary)
                 if let note = culling.lastRecommendation {
-                    Text(note).foregroundStyle(Theme.gold)
+                    Text(note).foregroundStyle(Theme.accent)
                 }
                 Spacer()
                 if library.selection.count > 1 {
@@ -60,7 +64,8 @@ struct CullingWorkspaceView: View {
             .font(.system(size: 12))
             .padding(.horizontal, 12)
             .frame(height: 38)
-            .background(Theme.panelRaised.opacity(0.6))
+            .background(Theme.panel)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 1) }
             Rectangle().fill(Theme.divider).frame(height: 1)
 
             if culling.visiblePhotos.isEmpty {
@@ -109,21 +114,21 @@ private struct CullingCell: View {
                 if let score {
                     Text("\(Int(score.total.rounded()))")
                         .font(.system(size: 11, weight: .bold).monospacedDigit())
-                        .foregroundStyle(Color.black)
+                        .foregroundStyle(Theme.accent)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(Theme.gold))
+                        .background(RoundedRectangle(cornerRadius: 3).fill(Theme.buttonFill))
                 }
                 if let group = culling.result.group(of: photo.id) {
                     Text(group.best == photo.id ? "Best of \(group.members.count)" : "\(group.isBurst ? "Burst" : "Similar") · \(group.members.count)")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(group.best == photo.id ? Theme.gold : Theme.textTertiary)
+                        .foregroundStyle(group.best == photo.id ? Theme.accent : Theme.textTertiary)
                 }
                 Spacer(minLength: 2)
                 if culling.isOverridden(photo.id) {
                     Image(systemName: "hand.raised.fill")
                         .font(.system(size: 9))
-                        .foregroundStyle(Theme.gold)
+                        .foregroundStyle(Theme.accent)
                         .help("You set this category")
                 }
                 if let flags = score?.flags, !flags.isEmpty {
@@ -144,7 +149,7 @@ private struct CullingCell: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Theme.panelRaised : Theme.cell.opacity(0.55)))
         .overlay(
             RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(isFocused ? Theme.gold : (isSelected ? Theme.gold.opacity(0.45) : Color.clear),
+                .strokeBorder(isFocused ? Theme.accent : (isSelected ? Theme.accent.opacity(0.45) : Color.clear),
                               lineWidth: isFocused ? 2 : 1)
         )
         .contentShape(Rectangle())
@@ -198,7 +203,7 @@ private struct CullingSidebar: View {
             SectionHeading(title: "Analysis")
             if let progress = culling.progress {
                 ProgressView(value: Double(progress.completed), total: Double(max(progress.total, 1)))
-                    .tint(Theme.gold)
+                    .tint(Theme.accent)
                 HStack {
                     Text("Analysing \(progress.completed) of \(progress.total)")
                         .font(.system(size: 11))
@@ -251,10 +256,10 @@ private struct CullingSidebar: View {
                 Text("\(count)").foregroundStyle(Theme.textTertiary)
             }
             .font(.system(size: 12))
-            .foregroundStyle(isSelected ? Theme.gold : Theme.textPrimary)
+            .foregroundStyle(isSelected ? Theme.accent : Theme.textPrimary)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Theme.goldMuted : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Theme.selection : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -270,7 +275,7 @@ private struct CullingSidebar: View {
             Button("Reset Weights") { culling.weights = CullingWeights() }
                 .buttonStyle(.plain)
                 .font(.system(size: 10))
-                .foregroundStyle(Theme.gold)
+                .foregroundStyle(Theme.accent)
         }
     }
 
@@ -287,7 +292,7 @@ private struct CullingSidebar: View {
             Slider(value: Binding(get: { culling.weights[keyPath: keyPath] },
                                   set: { culling.weights[keyPath: keyPath] = $0 }), in: 0...1)
                 .controlSize(.mini)
-                .tint(Theme.gold)
+                .tint(Theme.accent)
         }
     }
 
@@ -357,7 +362,7 @@ private struct CullingDetailPanel: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("\(Int(score.total.rounded()))")
                     .font(.system(size: 34, weight: .light).monospacedDigit())
-                    .foregroundStyle(Theme.gold)
+                    .foregroundStyle(Theme.accent)
                 Text("quality score")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textSecondary)
@@ -400,11 +405,11 @@ private struct CullingDetailPanel: View {
                     } label: {
                         Text(category.displayName)
                             .font(.system(size: 11, weight: current == category ? .semibold : .regular))
-                            .foregroundStyle(current == category ? Color.black : Theme.textPrimary)
+                            .foregroundStyle(current == category ? Theme.accent : Theme.textPrimary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
                             .background(RoundedRectangle(cornerRadius: 5)
-                                .fill(current == category ? Theme.gold : Theme.panelRaised))
+                                .fill(current == category ? Theme.cellFocused : Theme.panelRaised))
                     }
                     .buttonStyle(.plain)
                 }
@@ -413,7 +418,7 @@ private struct CullingDetailPanel: View {
                 Button("Use QUAME's Recommendation") { culling.setCategory(nil, for: decisionIDs(photo)) }
                     .buttonStyle(.plain)
                     .font(.system(size: 11))
-                    .foregroundStyle(Theme.gold)
+                    .foregroundStyle(Theme.accent)
             }
             Text("P select · X reject · U use recommendation")
                 .font(.system(size: 10))
@@ -439,14 +444,14 @@ private struct CullingDetailPanel: View {
                                     Text(id == group.best ? "Best · \(Int((culling.score(for: id)?.total ?? 0).rounded()))"
                                          : "\(Int((culling.score(for: id)?.total ?? 0).rounded()))")
                                         .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(id == group.best ? Theme.gold : Theme.textSecondary)
+                                        .foregroundStyle(id == group.best ? Theme.accent : Theme.textSecondary)
                                 }
                                 Spacer()
                             }
                             .foregroundStyle(Theme.textPrimary)
                             .padding(4)
                             .background(RoundedRectangle(cornerRadius: 5)
-                                .fill(id == photo.id ? Theme.goldMuted : Color.clear))
+                                .fill(id == photo.id ? Theme.selection : Color.clear))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -469,7 +474,7 @@ private struct CullingDetailPanel: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.panelRaised)
-                    Capsule().fill(Theme.gold.opacity(0.85))
+                    Capsule().fill(Theme.accent.opacity(0.85))
                         .frame(width: max(geometry.size.width * min(max(value, 0), 1), 2))
                 }
             }

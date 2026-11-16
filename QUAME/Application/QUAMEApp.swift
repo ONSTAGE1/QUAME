@@ -47,6 +47,11 @@ struct QUAMEApp: App {
                 Button("Loupe View") { library.openLoupe() }
                     .keyboardShortcut("e", modifiers: [.command])
                 Divider()
+                Button("Show/Hide Side Panels (Tab)") { appState.toggleSidePanels() }
+                Button("Show/Hide Left Panel (F7)") { appState.showLeftPanel.toggle() }
+                Button("Show/Hide Right Panel (F8)") { appState.showRightPanel.toggle() }
+                Button("Show/Hide Filmstrip (F6)") { appState.showFilmstrip.toggle() }
+                Divider()
                 Button("Zoom In") { NotificationCenter.default.post(name: .quameZoomIn, object: nil) }
                     .keyboardShortcut("=", modifiers: [.command])
                 Button("Zoom Out") { NotificationCenter.default.post(name: .quameZoomOut, object: nil) }

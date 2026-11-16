@@ -44,7 +44,7 @@ struct CropEditorView: View {
                         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + fraction * rect.height))
                     }
                 }
-                .stroke(Theme.gold.opacity(0.85), lineWidth: 1)
+                .stroke(Theme.accent.opacity(0.85), lineWidth: 1)
                 .allowsHitTesting(false)
 
                 // Move handle: the crop area itself.
@@ -58,7 +58,7 @@ struct CropEditorView: View {
 
                 ForEach(Corner.allCases, id: \.self) { corner in
                     Circle()
-                        .fill(Theme.gold)
+                        .fill(Theme.accent)
                         .frame(width: 14, height: 14)
                         .padding(8)
                         .contentShape(Rectangle())

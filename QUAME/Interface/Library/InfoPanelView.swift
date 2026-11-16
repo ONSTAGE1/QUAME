@@ -2,77 +2,76 @@ import SwiftUI
 import QuameCatalogue
 import QuameLibrary
 
-/// Right-hand panel: rating, colour label and metadata of the focused photograph.
+/// Right-hand panel: histogram, then the focused photograph's rating,
+/// label and metadata, with Export at the foot.
 struct InfoPanelView: View {
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var library: LibraryViewModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if let photo = library.focusedPhoto {
-                    content(for: photo)
-                } else {
-                    Text("Select a photograph to see its details.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.textTertiary)
-                }
+        SidePanel {
+            CollapsibleSection("Histogram") {
+                HistogramView(image: library.focusedPhoto.flatMap { library.thumbnails.cachedThumbnail(forPhotoID: $0.id) },
+                              photo: library.focusedPhoto)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let photo = library.focusedPhoto {
+                CollapsibleSection("Quick Develop") {
+                    row("Rating") {
+                        RatingControl(rating: photo.rating, starSize: 13) { library.setRating($0) }
+                    }
+                    row("Label") {
+                        ColorLabelControl(label: photo.colorLabel) { library.setColorLabel($0) }
+                    }
+                    if library.selection.count > 1 {
+                        Text("\(library.selection.count) photographs selected — rating and label apply to all")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                }
+                CollapsibleSection("Metadata") {
+                    if !FileManager.default.fileExists(atPath: photo.originalPath) {
+                        Label("Original file not found. It may have been moved, or its drive is disconnected.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.warning)
+                    }
+                    row("File Name", photo.fileName)
+                    row("Folder", URL(fileURLWithPath: photo.folderPath).lastPathComponent)
+                    row("Format", ImageFileType(rawValue: photo.fileType)?.displayName ?? photo.fileType.uppercased())
+                    row("Dimensions", dimensions(photo))
+                    row("File Size", ByteCountFormatter.string(fromByteCount: photo.fileSize, countStyle: .file))
+                    row("Captured", photo.captureDate.map { Self.dateFormatter.string(from: $0) })
+                    row("Camera", [photo.cameraMake, photo.cameraModel].compactMap { $0 }.uniquedCameraName())
+                    row("Lens", photo.lensModel)
+                    row("Exposure", exposureSummary(photo))
+                    row("Focal Length", photo.focalLength.map { "\(Self.trimmed($0)) mm" })
+                    row("Imported", Self.dateFormatter.string(from: photo.importedAt))
+                    Button("Show in Finder") { library.revealInFinder(photo) }
+                        .buttonStyle(QuameButtonStyle())
+                        .padding(.top, 4)
+                }
+            } else {
+                Text("Select a photograph to see its details.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textTertiary)
+                    .padding(14)
+            }
+        } footer: {
+            PanelFooter {
+                Button("Export…") { appState.workspace = .export }
+                    .disabled(library.selection.isEmpty)
+            }
         }
-        .background(Theme.panel)
     }
 
-    @ViewBuilder
-    private func content(for photo: PhotoRecord) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(photo.fileName)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(2)
-                .textSelection(.enabled)
-            if library.selection.count > 1 {
-                Text("\(library.selection.count) photographs selected — ratings and labels apply to all")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.gold)
-            }
-        }
-
-        if !FileManager.default.fileExists(atPath: photo.originalPath) {
-            Label("Original file not found. It may have been moved, or its drive is disconnected.",
-                  systemImage: "exclamationmark.triangle")
+    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
                 .font(.system(size: 11))
-                .foregroundStyle(Theme.warning)
-        }
-
-        VStack(alignment: .leading, spacing: 8) {
-            SectionHeading(title: "Rating")
-            RatingControl(rating: photo.rating, starSize: 16) { library.setRating($0) }
-        }
-
-        VStack(alignment: .leading, spacing: 8) {
-            SectionHeading(title: "Colour Label")
-            ColorLabelControl(label: photo.colorLabel) { library.setColorLabel($0) }
-        }
-
-        VStack(alignment: .leading, spacing: 7) {
-            SectionHeading(title: "Capture")
-            row("Camera", [photo.cameraMake, photo.cameraModel].compactMap { $0 }.uniquedCameraName())
-            row("Lens", photo.lensModel)
-            row("Exposure", exposureSummary(photo))
-            row("Focal Length", photo.focalLength.map { "\(Self.trimmed($0)) mm" })
-            row("Captured", photo.captureDate.map { Self.dateFormatter.string(from: $0) })
-        }
-
-        VStack(alignment: .leading, spacing: 7) {
-            SectionHeading(title: "File")
-            row("Format", ImageFileType(rawValue: photo.fileType)?.displayName ?? photo.fileType.uppercased())
-            row("Dimensions", dimensions(photo))
-            row("Size", ByteCountFormatter.string(fromByteCount: photo.fileSize, countStyle: .file))
-            row("Imported", Self.dateFormatter.string(from: photo.importedAt))
-            row("Folder", photo.folderPath)
-            Button("Show in Finder") { library.revealInFinder(photo) }
-                .padding(.top, 4)
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 76, alignment: .trailing)
+            content()
+            Spacer(minLength: 0)
         }
     }
 
@@ -81,8 +80,8 @@ struct InfoPanelView: View {
         if let value, !value.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(title)
-                    .foregroundStyle(Theme.textTertiary)
-                    .frame(width: 84, alignment: .leading)
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 76, alignment: .trailing)
                 Text(value)
                     .foregroundStyle(Theme.textPrimary)
                     .textSelection(.enabled)

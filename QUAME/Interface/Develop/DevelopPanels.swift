@@ -8,6 +8,10 @@ struct DevelopAdjustmentPanel: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                CollapsibleSection("Histogram") {
+                    HistogramView(image: develop.previewImage, photo: develop.photo)
+                    DevelopToolStrip()
+                }
                 PanelSection("Basic", expanded: true,
                              resetIDs: (Adjustments.whiteBalance + Adjustments.basicTone + Adjustments.presence).map(\.id)) {
                     ProfilePicker()
@@ -33,6 +37,16 @@ struct DevelopAdjustmentPanel: View {
             }
         }
         .background(Theme.panel)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PanelFooter {
+                Button("Previous") { develop.undo() }
+                    .disabled(!develop.canUndo)
+                    .help("Undo the last change (⌘Z)")
+                Button("Reset") { develop.resetAll() }
+                    .disabled(develop.settings.isDefault)
+                    .help("Remove every edit from this photograph")
+            }
+        }
     }
 }
 
@@ -270,11 +284,11 @@ private struct MaskSection: View {
                     .help("Delete mask")
                 }
                 .font(.system(size: 11))
-                .foregroundStyle(develop.selectedMaskID == mask.id ? Theme.gold : Theme.textPrimary)
+                .foregroundStyle(develop.selectedMaskID == mask.id ? Theme.accent : Theme.textPrimary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 5)
-                    .fill(develop.selectedMaskID == mask.id ? Theme.goldMuted : Theme.panelRaised))
+                    .fill(develop.selectedMaskID == mask.id ? Theme.selection : Theme.panelRaised))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     develop.selectedMaskID = develop.selectedMaskID == mask.id ? nil : mask.id
@@ -330,62 +344,74 @@ private struct MaskEditor: View {
     }
 }
 
-/// Left-hand panel: the editing history. Click any step to return to it.
+/// Left-hand panel: navigator and editing history. Click any history step
+/// to return to it.
 struct HistoryPanel: View {
     @EnvironmentObject private var develop: DevelopViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                SectionHeading(title: "History")
-                Button {
-                    develop.undo()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                }
-                .disabled(!develop.canUndo)
-                .help("Undo (⌘Z)")
-                Button {
-                    develop.redo()
-                } label: {
-                    Image(systemName: "arrow.uturn.forward")
-                }
-                .disabled(!develop.canRedo)
-                .help("Redo (⇧⌘Z)")
+        SidePanel {
+            CollapsibleSection("Navigator", edge: .leading) {
+                NavigatorView(image: develop.previewImage)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.textSecondary)
-            .padding(12)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
+            CollapsibleSection("History", edge: .leading) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(develop.history.steps.enumerated()).reversed(), id: \.element.id) { index, step in
                         let isCurrent = index == develop.history.currentIndex
                         let isUndone = index > develop.history.currentIndex
-                        Button {
-                            develop.jump(to: index)
-                        } label: {
-                            Text(step.label)
-                                .font(.system(size: 11))
-                                .lineLimit(1)
-                                .foregroundStyle(isCurrent ? Theme.gold : (isUndone ? Theme.textTertiary : Theme.textPrimary))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(isCurrent ? Theme.goldMuted : Color.clear))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        Text(step.label)
+                            .font(.system(size: 11))
+                            .lineLimit(1)
+                            .foregroundStyle(isCurrent ? Theme.accent : (isUndone ? Theme.textTertiary : Theme.textPrimary))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 6)
+                            .frame(height: 20)
+                            .background(Rectangle().fill(isCurrent ? Theme.selection : Color.clear))
+                            .contentShape(Rectangle())
+                            .onTapGesture { develop.jump(to: index) }
                     }
                 }
-                .padding(.horizontal, 6)
             }
-
-            Button("Reset All Edits") { develop.resetAll() }
-                .controlSize(.small)
-                .disabled(develop.settings.isDefault)
-                .padding(12)
+        } footer: {
+            PanelFooter {
+                Button("Undo") { develop.undo() }
+                    .disabled(!develop.canUndo)
+                    .help("Undo (⌘Z)")
+                Button("Redo") { develop.redo() }
+                    .disabled(!develop.canRedo)
+                    .help("Redo (⇧⌘Z)")
+            }
         }
-        .background(Theme.panel)
+    }
+}
+
+/// Tool icons under the histogram: crop, masks, before/after.
+private struct DevelopToolStrip: View {
+    @EnvironmentObject private var develop: DevelopViewModel
+
+    var body: some View {
+        HStack(spacing: 18) {
+            tool("crop", "Crop & Straighten (R)", isOn: develop.isCropping) { develop.isCropping.toggle() }
+            tool("circle.lefthalf.filled", "Show Mask Overlay", isOn: develop.showMaskOverlay) {
+                develop.showMaskOverlay.toggle()
+            }
+            tool("rectangle.lefthalf.inset.filled", "Before (\\)", isOn: develop.showBefore) {
+                develop.showBefore.toggle()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
+    }
+
+    private func tool(_ systemImage: String, _ help: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14))
+                .foregroundStyle(isOn ? Theme.accent : Theme.textSecondary)
+                .frame(width: 28, height: 22)
+                .background(RoundedRectangle(cornerRadius: 3).fill(isOn ? Theme.selection : Color.clear))
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }

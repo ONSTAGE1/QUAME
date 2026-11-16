@@ -1,7 +1,8 @@
 import SwiftUI
 import QuameDevelop
 
-/// One adjustment: name, numeric field, reset button and slider.
+/// One adjustment on a single line: name, slider and value. Double-click the
+/// name to reset it; type into the value to set it exactly.
 struct AdjustmentSlider: View {
     let title: String
     let range: ClosedRange<Double>
@@ -10,40 +11,82 @@ struct AdjustmentSlider: View {
     @Binding var value: Double
     /// Called when a change is complete (slider released, value entered, reset).
     let onCommit: () -> Void
+    /// Colours along the track, for sliders whose effect is a colour.
+    var track: [Color]? = nil
+
+    private var format: FloatingPointFormatStyle<Double> {
+        FloatingPointFormatStyle<Double>.number
+            .precision(.fractionLength(fractionDigits))
+            .sign(strategy: range.lowerBound < 0 ? .always(includingZero: false) : .automatic)
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.textSecondary)
-                Spacer(minLength: 4)
-                TextField("", value: $value, format: .number.precision(.fractionLength(fractionDigits)))
-                    .textFieldStyle(.plain)
-                    .multilineTextAlignment(.trailing)
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(value == defaultValue ? Theme.textSecondary : Theme.textPrimary)
-                    .frame(width: 50)
-                    .onSubmit(onCommit)
-                Button {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(value == defaultValue ? Theme.textSecondary : Theme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: 92, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
                     value = defaultValue
                     onCommit()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 9))
-                        .foregroundStyle(Theme.gold)
                 }
-                .buttonStyle(.plain)
-                .opacity(value == defaultValue ? 0.2 : 1)
-                .disabled(value == defaultValue)
-                .help("Reset \(title)")
-            }
-            Slider(value: $value, in: range, onEditingChanged: { editing in
+                .help("Double-click to reset \(title)")
+            TrackSlider(value: $value, range: range, fractionDigits: fractionDigits, track: track) { editing in
                 if !editing { onCommit() }
-            })
-            .controlSize(.mini)
-            .tint(Theme.gold)
+            }
+            TextField("", value: $value, format: format)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.trailing)
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(Theme.textPrimary)
+                .frame(width: 44)
+                .onSubmit(onCommit)
         }
+        .frame(height: 20)
+    }
+}
+
+/// The colour gradient shown on a slider's track, when its effect is a colour.
+enum SliderTrack {
+    private static func hue(_ degrees: Double, saturation: Double = 0.62, brightness: Double = 0.78) -> Color {
+        var h = degrees.truncatingRemainder(dividingBy: 360)
+        if h < 0 { h += 360 }
+        return Color(hue: h / 360, saturation: saturation, brightness: brightness)
+    }
+
+    static func colors(for id: AdjustmentID) -> [Color]? {
+        switch id {
+        case .temperature:
+            return [Color(red: 0.25, green: 0.43, blue: 0.80), Color(red: 0.72, green: 0.72, blue: 0.70),
+                    Color(red: 0.86, green: 0.74, blue: 0.27)]
+        case .tint:
+            return [Color(red: 0.29, green: 0.66, blue: 0.32), Color(red: 0.72, green: 0.72, blue: 0.70),
+                    Color(red: 0.76, green: 0.30, blue: 0.68)]
+        case .saturation, .vibrance:
+            return [Color(white: 0.55), hue(0, saturation: 0.7), hue(60, saturation: 0.7), hue(120, saturation: 0.7),
+                    hue(200, saturation: 0.7), hue(280, saturation: 0.7)]
+        default:
+            break
+        }
+        for band in HSLBand.allCases {
+            let centre = band.centerHue
+            if id == .hsl(band, .hue) { return [hue(centre - 30), hue(centre), hue(centre + 30)] }
+            if id == .hsl(band, .saturation) { return [Color(white: 0.55), hue(centre, saturation: 0.85)] }
+            if id == .hsl(band, .luminance) {
+                return [hue(centre, saturation: 0.7, brightness: 0.25), hue(centre, saturation: 0.45, brightness: 0.95)]
+            }
+        }
+        for (primary, centre) in [(Primary.red, 0.0), (.green, 120.0), (.blue, 240.0)] {
+            if id == .calibrationHue(primary) { return [hue(centre - 30), hue(centre), hue(centre + 30)] }
+            if id == .calibrationSaturation(primary) { return [Color(white: 0.55), hue(centre, saturation: 0.85)] }
+        }
+        for zone in GradingZone.allCases where id == .gradingHue(zone) {
+            return stride(from: 0.0, through: 360, by: 60).map { hue($0) }
+        }
+        return nil
     }
 }
 
@@ -55,62 +98,36 @@ struct DescriptorSlider: View {
     var body: some View {
         AdjustmentSlider(title: descriptor.name, range: descriptor.range, defaultValue: descriptor.defaultValue,
                          fractionDigits: descriptor.fractionDigits, value: develop.binding(descriptor.id),
-                         onCommit: { develop.commit(descriptor.name) })
+                         onCommit: { develop.commit(descriptor.name) },
+                         track: SliderTrack.colors(for: descriptor.id))
     }
 }
 
-/// A collapsible group of controls with an optional reset for the whole group.
+/// A collapsible group of adjustment controls in the right-hand panel, with
+/// a reset for the whole group.
 struct PanelSection<Content: View>: View {
     let title: String
-    var resetIDs: [AdjustmentID] = []
+    let expanded: Bool
+    let resetIDs: [AdjustmentID]
     let content: () -> Content
     @EnvironmentObject private var develop: DevelopViewModel
-    @State private var isExpanded: Bool
 
     init(_ title: String, expanded: Bool = false, resetIDs: [AdjustmentID] = [],
          @ViewBuilder content: @escaping () -> Content) {
         self.title = title
+        self.expanded = expanded
         self.resetIDs = resetIDs
         self.content = content
-        _isExpanded = State(initialValue: expanded)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Button {
-                    isExpanded.toggle()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .frame(width: 10)
-                        Text(title.uppercased())
-                            .font(.system(size: 10, weight: .semibold))
-                            .tracking(1.3)
-                        Spacer()
-                    }
-                    .foregroundStyle(isExpanded ? Theme.gold : Theme.textSecondary)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                if isExpanded && !resetIDs.isEmpty {
-                    Button("Reset") { develop.reset(resetIDs, label: "Reset \(title)") }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.textTertiary)
-                }
+        CollapsibleSection(title, edge: .trailing, expanded: expanded, accessory: {
+            if !resetIDs.isEmpty {
+                Button("Reset") { develop.reset(resetIDs, label: "Reset \(title)") }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textTertiary)
             }
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 7) {
-                    content()
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.divider).frame(height: 1)
-        }
+        }, content: content)
     }
 }

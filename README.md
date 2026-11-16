@@ -48,7 +48,7 @@ xcodegen generate
 
 | Area | What works |
 | --- | --- |
-| Interface | Charcoal and champagne-gold dark interface; top bar, workspace sidebar, resizable source and info panels, central grid or loupe, bottom filmstrip, status bar |
+| Interface | Neutral grey interface in the style of professional photo editors: module picker across the top, collapsible left and right panels with triangle headers, histogram, single-line sliders with colour tracks, numbered grid cells, filmstrip with an information bar |
 | Import | Files, folders and whole sessions (recursive) via ⇧⌘I, the Import button, or drag and drop; progress and cancel; re-import never duplicates |
 | File detection | By file content, not just extension: Canon CR3, JPEG, CR2, NEF, ARW, RAF, DNG, TIFF, PNG, HEIF, PSD |
 | Catalogue | SQLite at `~/Library/Application Support/QUAME/Catalogue.sqlite`; persists between launches; stores a reference to each original |
@@ -114,6 +114,9 @@ the catalogue entry and its cached thumbnail, never the file.
 | 6 7 8 9 | Red, yellow, green, blue label |
 | ⌘= ⌘− ⌘0 ⌥⌘1 | Zoom in, out, fit, 100% |
 | ⌘Z / ⇧⌘Z | Undo / redo edit (Develop) |
+| Tab | Hide / show both side panels |
+| F7 / F8 / F6 | Hide / show left panel, right panel, filmstrip |
+| Double-click a slider's name | Reset that adjustment |
 | \\ | Before / after (Develop) |
 | R | Crop tool (Develop); Return closes it |
 | ← → | Previous / next photograph (Develop) |
@@ -128,7 +131,7 @@ QUAME.xcodeproj            Xcode project (app target)
 project.yml                XcodeGen spec for the same project
 QUAME/                     App target
   Application/             App entry point, workspaces, storage paths
-  Interface/               Root window, sidebar, settings
+  Interface/               Root window, module picker, settings
     Library/               Library workspace views and view model
     Develop/               Develop workspace: sliders, curve, crop, masks, history
     Export/                Export workspace

@@ -2,9 +2,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 import QuameCatalogue
 
-/// The Library workspace: source list, filter bar, grid or loupe, info panel
-/// and filmstrip. Side panels are resizable by dragging their dividers.
+/// The Library module: navigator and folders on the left, the grid or loupe
+/// with a filter bar above and a toolbar below, histogram and metadata on
+/// the right, and the filmstrip along the bottom.
 struct LibraryWorkspaceView: View {
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var library: LibraryViewModel
 
     var body: some View {
@@ -22,13 +24,23 @@ struct LibraryWorkspaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.background)
         } else {
-            HSplitView {
-                LibrarySourcePanel()
-                    .frame(minWidth: 170, idealWidth: 210, maxWidth: 340)
-                centre
-                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-                InfoPanelView()
-                    .frame(minWidth: 230, idealWidth: 280, maxWidth: 420)
+            VStack(spacing: 0) {
+                HSplitView {
+                    if appState.showLeftPanel {
+                        LibrarySourcePanel()
+                            .frame(minWidth: 200, idealWidth: 240, maxWidth: 360)
+                    }
+                    centre
+                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                    if appState.showRightPanel {
+                        InfoPanelView()
+                            .frame(minWidth: 240, idealWidth: 290, maxWidth: 420)
+                    }
+                }
+                if appState.showFilmstrip && !library.photos.isEmpty {
+                    FilmstripView()
+                        .frame(height: FilmstripView.height)
+                }
             }
             .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
                 handleDrop(providers)
@@ -38,8 +50,7 @@ struct LibraryWorkspaceView: View {
 
     private var centre: some View {
         VStack(spacing: 0) {
-            LibraryFilterBar()
-            Rectangle().fill(Theme.divider).frame(height: 1)
+            if library.viewMode == .grid { LibraryFilterBar() }
             Group {
                 if library.totalCount == 0 {
                     EmptyLibraryView()
@@ -52,11 +63,7 @@ struct LibraryWorkspaceView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !library.photos.isEmpty {
-                Rectangle().fill(Theme.divider).frame(height: 1)
-                FilmstripView()
-                    .frame(height: 84)
-            }
+            LibraryToolbar()
         }
         .background(Theme.background)
     }
@@ -99,28 +106,16 @@ private struct EmptyLibraryView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "photo.on.rectangle.angled")
-                .font(.system(size: 44, weight: .thin))
-                .foregroundStyle(Theme.gold.opacity(0.7))
             Text("Your catalogue is empty")
                 .font(.system(size: 22, weight: .light))
                 .foregroundStyle(Theme.textPrimary)
             Text("Import photographs or a whole session folder, or drop them here.\nOriginals stay exactly where they are and are never changed.")
-                .font(.system(size: 13))
+                .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
-            Button {
-                library.presentImportPanel()
-            } label: {
-                Text("Import Photographs…")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.black)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.gold))
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 6)
+            Button("Import Photographs…") { library.presentImportPanel() }
+                .buttonStyle(QuameButtonStyle(prominent: true))
+                .padding(.top, 6)
         }
     }
 }
@@ -130,93 +125,122 @@ private struct NoMatchesView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Text("No photographs match the current search and filters")
-                .font(.system(size: 14))
+            Text("No photographs match the current filter")
+                .font(.system(size: 13))
                 .foregroundStyle(Theme.textSecondary)
-            Button("Clear Search and Filters") { library.clearFilters() }
+            Button("Clear Filter") { library.clearFilters() }
+                .buttonStyle(QuameButtonStyle())
         }
     }
 }
 
-/// Left panel inside the Library: the catalogue's folders.
+/// Left panel: navigator, catalogue and folders, with Import at the foot.
 struct LibrarySourcePanel: View {
     @EnvironmentObject private var library: LibraryViewModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                SectionHeading(title: "Catalogue")
-                    .padding(.bottom, 6)
-                sourceRow(title: "All Photographs", systemImage: "square.grid.2x2",
-                          count: library.totalCount, isSelected: library.filter.folderPath == nil) {
+        SidePanel {
+            CollapsibleSection("Navigator", edge: .leading) {
+                if let photo = library.focusedPhoto {
+                    ThumbnailImage(photo: photo, store: library.thumbnails)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 150)
+                        .background(Theme.background)
+                } else {
+                    NavigatorView(image: nil)
+                }
+            }
+            CollapsibleSection("Catalog", edge: .leading) {
+                sourceRow(title: "All Photographs", count: library.totalCount,
+                          isSelected: library.filter.folderPath == nil) {
                     library.filter.folderPath = nil
                 }
-
-                SectionHeading(title: "Folders")
-                    .padding(.top, 16)
-                    .padding(.bottom, 6)
+            }
+            CollapsibleSection("Folders", edge: .leading) {
                 if library.folders.isEmpty {
                     Text("Imported folders appear here.")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.textTertiary)
                 }
                 ForEach(library.folders) { folder in
-                    sourceRow(title: folder.name, systemImage: "folder",
-                              count: folder.photoCount,
+                    sourceRow(title: folder.name, systemImage: "folder", count: folder.photoCount,
                               isSelected: library.filter.folderPath == folder.path) {
                         library.filter.folderPath = folder.path
                     }
                     .help(folder.path)
                 }
             }
-            .padding(12)
+        } footer: {
+            PanelFooter {
+                Button("Import…") { library.presentImportPanel() }
+                    .disabled(library.importStatus != nil)
+                    .help("Import photographs or folders (⇧⌘I)")
+            }
         }
-        .background(Theme.panel)
     }
 
-    private func sourceRow(title: String, systemImage: String, count: Int, isSelected: Bool,
+    private func sourceRow(title: String, systemImage: String? = nil, count: Int, isSelected: Bool,
                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
+        HStack(spacing: 6) {
+            if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 11))
-                    .frame(width: 16)
-                Text(title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                Text("\(count)")
+                    .font(.system(size: 10))
                     .foregroundStyle(Theme.textTertiary)
+                    .frame(width: 14)
             }
-            .font(.system(size: 12))
-            .foregroundStyle(isSelected ? Theme.gold : Theme.textPrimary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Theme.goldMuted : Color.clear))
-            .contentShape(Rectangle())
+            Text(title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            Text("\(count)")
+                .foregroundStyle(Theme.textTertiary)
         }
-        .buttonStyle(.plain)
+        .font(.system(size: 12))
+        .foregroundStyle(isSelected ? Theme.accent : Theme.textPrimary)
+        .padding(.horizontal, 6)
+        .frame(height: 22)
+        .background(Rectangle().fill(isSelected ? Theme.selection : Color.clear))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
     }
 }
 
-/// Filter and view controls above the grid.
+/// Filter bar above the grid: text search, rating, colour label, file kind and camera.
 struct LibraryFilterBar: View {
     @EnvironmentObject private var library: LibraryViewModel
 
     var body: some View {
         HStack(spacing: 14) {
-            HStack(spacing: 2) {
-                modeButton(.grid, systemImage: "square.grid.3x3", help: "Grid (G)")
-                modeButton(.loupe, systemImage: "rectangle", help: "Loupe (E)")
+            Text("Library Filter:")
+                .foregroundStyle(Theme.textSecondary)
+
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Theme.textTertiary)
+                TextField("Name, folder, camera, lens", text: $library.filter.searchText)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(Theme.textPrimary)
+                if !library.filter.searchText.isEmpty {
+                    Button {
+                        library.filter.searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .frame(width: 230)
+            .background(RoundedRectangle(cornerRadius: 3).fill(Theme.background))
 
             HStack(spacing: 4) {
-                Text("≥").foregroundStyle(Theme.textTertiary)
-                RatingControl(rating: library.filter.minimumRating, starSize: 11) { value in
+                Text("Rating ≥").foregroundStyle(Theme.textTertiary)
+                RatingControl(rating: library.filter.minimumRating, starSize: 10) { value in
                     library.filter.minimumRating = value
                 }
             }
-            .help("Show photographs with at least this rating")
 
             Menu {
                 Button("Any Label") { library.filter.colorLabel = nil }
@@ -227,12 +251,7 @@ struct LibraryFilterBar: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    if let label = library.filter.colorLabel, label != .none {
-                        Circle().fill(Theme.color(for: label)).frame(width: 8, height: 8)
-                    }
-                    Text(labelFilterTitle)
-                }
+                Text(labelFilterTitle)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -256,47 +275,75 @@ struct LibraryFilterBar: View {
             .pickerStyle(.menu)
             .fixedSize()
 
-            if library.filter.isActive {
-                Button("Clear") { library.clearFilters() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.gold)
-            }
-
             Spacer()
 
-            Picker("", selection: $library.sortOrder) {
-                ForEach(PhotoSortOrder.allCases, id: \.self) { order in
-                    Text(order.displayName).tag(order)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
-            .help("Sort order")
-
-            if library.viewMode == .grid {
-                HStack(spacing: 6) {
-                    Image(systemName: "photo").font(.system(size: 9))
-                    Slider(value: $library.thumbnailSize, in: 110...360)
-                        .controlSize(.mini)
-                        .frame(width: 110)
-                        .tint(Theme.gold)
-                    Image(systemName: "photo").font(.system(size: 13))
-                }
-                .foregroundStyle(Theme.textTertiary)
-                .help("Thumbnail size")
+            if library.filter.isActive {
+                Button("None") { library.clearFilters() }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.textPrimary)
+                    .help("Clear every filter")
             }
         }
-        .font(.system(size: 12))
-        .foregroundStyle(Theme.textSecondary)
+        .font(.system(size: 11))
+        .controlSize(.small)
         .padding(.horizontal, 12)
-        .frame(height: 38)
-        .background(Theme.panelRaised.opacity(0.6))
+        .frame(height: 32)
+        .background(Theme.panel)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 1) }
     }
 
     private var labelFilterTitle: String {
         guard let label = library.filter.colorLabel else { return "Any Label" }
         return label == .none ? "No Label" : label.displayName
+    }
+}
+
+/// Toolbar under the grid or loupe: view mode, sort order, rating and
+/// labels for the selection, and thumbnail size.
+struct LibraryToolbar: View {
+    @EnvironmentObject private var library: LibraryViewModel
+
+    var body: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 2) {
+                modeButton(.grid, systemImage: "square.grid.3x3", help: "Grid (G)")
+                modeButton(.loupe, systemImage: "rectangle", help: "Loupe (E)")
+            }
+
+            HStack(spacing: 4) {
+                Text("Sort:").foregroundStyle(Theme.textTertiary)
+                Picker("", selection: $library.sortOrder) {
+                    ForEach(PhotoSortOrder.allCases, id: \.self) { order in
+                        Text(order.displayName).tag(order)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+            }
+
+            if let photo = library.focusedPhoto {
+                RatingControl(rating: photo.rating, starSize: 11) { library.setRating($0) }
+                ColorLabelControl(label: photo.colorLabel) { library.setColorLabel($0) }
+            }
+
+            Spacer()
+
+            if library.viewMode == .grid {
+                HStack(spacing: 6) {
+                    Text("Thumbnails").foregroundStyle(Theme.textTertiary)
+                    TrackSlider(value: $library.thumbnailSize, range: 110...360)
+                        .frame(width: 110)
+                }
+                .help("Thumbnail size")
+            }
+        }
+        .font(.system(size: 11))
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(Theme.panel)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.divider).frame(height: 1) }
     }
 
     private func modeButton(_ mode: LibraryViewModel.ViewMode, systemImage: String, help: String) -> some View {
@@ -304,11 +351,12 @@ struct LibraryFilterBar: View {
             if mode == .loupe { library.openLoupe() } else { library.viewMode = .grid }
         } label: {
             Image(systemName: systemImage)
-                .font(.system(size: 12))
-                .foregroundStyle(library.viewMode == mode ? Theme.gold : Theme.textSecondary)
-                .frame(width: 28, height: 24)
-                .background(RoundedRectangle(cornerRadius: 5)
-                    .fill(library.viewMode == mode ? Theme.goldMuted : Color.clear))
+                .font(.system(size: 11))
+                .foregroundStyle(library.viewMode == mode ? Theme.accent : Theme.textSecondary)
+                .frame(width: 26, height: 20)
+                .background(RoundedRectangle(cornerRadius: 3)
+                    .fill(library.viewMode == mode ? Theme.buttonFill : Theme.panelRaised))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.buttonBorder, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .help(help)

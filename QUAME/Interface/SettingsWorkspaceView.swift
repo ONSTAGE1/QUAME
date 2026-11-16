@@ -60,7 +60,7 @@ struct SettingsWorkspaceView: View {
                                 .foregroundStyle(Theme.textPrimary)
                                 .frame(width: 170, alignment: .leading)
                             Text(module.status == .available ? "Available" : "Planned · Phase \(module.phase)")
-                                .foregroundStyle(module.status == .available ? Theme.gold : Theme.textTertiary)
+                                .foregroundStyle(module.status == .available ? Theme.accent : Theme.textTertiary)
                                 .frame(width: 130, alignment: .leading)
                             Text(module.summary)
                                 .foregroundStyle(Theme.textSecondary)
@@ -89,7 +89,7 @@ struct SettingsWorkspaceView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.system(size: 17, weight: .light))
-                .foregroundStyle(Theme.gold)
+                .foregroundStyle(Theme.accent)
             content()
         }
     }

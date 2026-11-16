@@ -57,7 +57,7 @@ struct ToneCurveEditor: View {
                     for point in points {
                         let centre = CGPoint(x: point.x * canvasSize.width, y: (1 - point.y) * canvasSize.height)
                         let dot = Path(ellipseIn: CGRect(x: centre.x - 4, y: centre.y - 4, width: 8, height: 8))
-                        context.fill(dot, with: .color(Theme.gold))
+                        context.fill(dot, with: .color(Theme.accent))
                     }
                 }
                 .background(Theme.panelRaised)
@@ -84,7 +84,7 @@ struct ToneCurveEditor: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 10))
-                .foregroundStyle(Theme.gold)
+                .foregroundStyle(Theme.accent)
                 .disabled(points.isEmpty)
             }
         }

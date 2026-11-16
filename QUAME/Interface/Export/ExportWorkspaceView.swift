@@ -89,7 +89,7 @@ struct ExportWorkspaceView: View {
             if export.settings.format == .jpeg {
                 row("Quality") {
                     Slider(value: $export.settings.quality, in: 0.3...1)
-                        .tint(Theme.gold)
+                        .tint(Theme.accent)
                         .frame(width: 220)
                     Text("\(Int((export.settings.quality * 100).rounded()))")
                         .monospacedDigit()
@@ -191,7 +191,7 @@ struct ExportWorkspaceView: View {
             }
             row("Opacity") {
                 Slider(value: $export.settings.watermarkOpacity, in: 0.1...1)
-                    .tint(Theme.gold)
+                    .tint(Theme.accent)
                     .frame(width: 220)
                     .disabled(export.settings.watermarkText.isEmpty)
             }
@@ -219,7 +219,7 @@ struct ExportWorkspaceView: View {
             if let status = export.status {
                 HStack(spacing: 12) {
                     ProgressView(value: Double(status.completed), total: Double(max(status.total, 1)))
-                        .tint(Theme.gold)
+                        .tint(Theme.accent)
                         .frame(width: 260)
                     Text("\(status.completed) of \(status.total) · \(status.fileName)")
                         .foregroundStyle(Theme.textSecondary)
@@ -227,26 +227,19 @@ struct ExportWorkspaceView: View {
                     Button("Cancel") { export.cancel() }
                 }
             } else {
-                Button {
+                Button("Export \(selectionCount) Photograph\(selectionCount == 1 ? "" : "s")") {
                     export.export(library.selectedPhotos, catalogue: library.catalogue, engine: develop.engine)
-                } label: {
-                    Text("Export \(selectionCount) Photograph\(selectionCount == 1 ? "" : "s")")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.gold))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(QuameButtonStyle(prominent: true))
                 .disabled(selectionCount == 0 || export.settings.outputFolder.isEmpty)
-                .opacity(selectionCount == 0 || export.settings.outputFolder.isEmpty ? 0.4 : 1)
+                .opacity(selectionCount == 0 || export.settings.outputFolder.isEmpty ? 0.5 : 1)
             }
 
             if let summary = export.lastSummary {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Exported \(summary.exportedPaths.count) file\(summary.exportedPaths.count == 1 ? "" : "s")"
                          + (summary.wasCancelled ? " · cancelled" : ""))
-                        .foregroundStyle(Theme.gold)
+                        .foregroundStyle(Theme.accent)
                     ForEach(Array(summary.failures.enumerated()), id: \.offset) { _, failure in
                         Text("Failed: \(failure.fileName) — \(failure.reason)")
                             .foregroundStyle(Theme.warning)
@@ -262,7 +255,7 @@ struct ExportWorkspaceView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
                 .font(.system(size: 16, weight: .light))
-                .foregroundStyle(Theme.gold)
+                .foregroundStyle(Theme.accent)
             content()
         }
         .font(.system(size: 12))
