@@ -1,0 +1,57 @@
+# XcodeGen specification — an alternative way to produce QUAME.xcodeproj.
+# Only needed if the committed project does not open in your Xcode version:
+#   brew install xcodegen && xcodegen generate
+name: QUAME
+options:
+  bundleIdPrefix: com.quame
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  QuameKit:
+    path: Packages/QuameKit
+targets:
+  QUAME:
+    type: application
+    platform: macOS
+    sources:
+      - path: QUAME
+    dependencies:
+      - package: QuameKit
+        product: QuameCatalogue
+      - package: QuameKit
+        product: QuameLibrary
+      - package: QuameKit
+        product: QuameModules
+      - package: QuameKit
+        product: QuameDevelop
+      - package: QuameKit
+        product: QuameRender
+      - package: QuameKit
+        product: QuameExport
+      - package: QuameKit
+        product: QuameCulling
+      - package: QuameKit
+        product: QuamePresets
+      - package: QuameKit
+        product: QuameClaude
+      - package: QuameKit
+        product: QuameAssistant
+      - package: QuameKit
+        product: QuameAIModels
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.quame.app
+        PRODUCT_NAME: QUAME
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: QUAME
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.photography
+        INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"

@@ -1,0 +1,391 @@
+import SwiftUI
+import QuameDevelop
+
+/// The right-hand adjustment panel of the Develop workspace.
+struct DevelopAdjustmentPanel: View {
+    @EnvironmentObject private var develop: DevelopViewModel
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                PanelSection("Basic", expanded: true,
+                             resetIDs: (Adjustments.whiteBalance + Adjustments.basicTone + Adjustments.presence).map(\.id)) {
+                    ProfilePicker()
+                    ForEach(Adjustments.whiteBalance) { DescriptorSlider(descriptor: $0) }
+                    ForEach(Adjustments.basicTone) { DescriptorSlider(descriptor: $0) }
+                    ForEach(Adjustments.presence) { DescriptorSlider(descriptor: $0) }
+                }
+                PanelSection("Tone Curve") {
+                    ToneCurveEditor()
+                }
+                HSLSection()
+                MixerSection()
+                GradingSection()
+                PanelSection("Detail", resetIDs: Adjustments.detail.map(\.id)) {
+                    ForEach(Adjustments.detail) { DescriptorSlider(descriptor: $0) }
+                }
+                PanelSection("Optics", resetIDs: Adjustments.optics.map(\.id)) {
+                    ForEach(Adjustments.optics) { DescriptorSlider(descriptor: $0) }
+                }
+                CropSection()
+                MaskSection()
+                CalibrationSection()
+            }
+        }
+        .background(Theme.panel)
+    }
+}
+
+private struct ProfilePicker: View {
+    @EnvironmentObject private var develop: DevelopViewModel
+
+    var body: some View {
+        HStack {
+            Text("Profile")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textSecondary)
+            Spacer()
+            Picker("", selection: Binding(
+                get: { develop.settings.profile },
+                set: { profile in develop.update("Profile: \(profile.displayName)") { $0.profile = profile } })) {
+                ForEach(ColorProfile.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .fixedSize()
+        }
+    }
+}
+
+private struct HSLSection: View {
+    @State private var component: HSLComponent = .hue
+
+    var body: some View {
+        let ids = HSLComponent.allCases.flatMap { Adjustments.hsl($0).map(\.id) }
+        PanelSection("HSL", resetIDs: ids) {
+            Picker("", selection: $component) {
+                ForEach(HSLComponent.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            ForEach(Adjustments.hsl(component)) { DescriptorSlider(descriptor: $0) }
+        }
+    }
+}
+
+private struct MixerSection: View {
+    @State private var output: Primary = .red
+
+    var body: some View {
+        let ids = Primary.allCases.flatMap { Adjustments.mixer(output: $0).map(\.id) }
+        PanelSection("RGB Mixer", resetIDs: ids) {
+            Picker("", selection: $output) {
+                ForEach(Primary.allCases, id: \.self) { Text("\($0.displayName) Output").tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            ForEach(Adjustments.mixer(output: output)) { DescriptorSlider(descriptor: $0) }
+        }
+    }
+}
+
+private struct GradingSection: View {
+    var body: some View {
+        let ids = GradingZone.allCases.flatMap { Adjustments.grading($0).map(\.id) } + [Adjustments.gradingBalance.id]
+        PanelSection("Colour Grading", resetIDs: ids) {
+            ForEach(GradingZone.allCases, id: \.self) { zone in
+                Text(zone.displayName)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(.top, 2)
+                ForEach(Adjustments.grading(zone)) { DescriptorSlider(descriptor: $0) }
+            }
+            DescriptorSlider(descriptor: Adjustments.gradingBalance)
+        }
+    }
+}
+
+private struct CalibrationSection: View {
+    var body: some View {
+        let ids = Primary.allCases.flatMap { Adjustments.calibration($0).map(\.id) }
+        PanelSection("Calibration", resetIDs: ids) {
+            ForEach(Primary.allCases, id: \.self) { primary in
+                ForEach(Adjustments.calibration(primary)) { DescriptorSlider(descriptor: $0) }
+            }
+        }
+    }
+}
+
+private struct CropSection: View {
+    @EnvironmentObject private var develop: DevelopViewModel
+    @State private var customWidth = 3
+    @State private var customHeight = 2
+
+    private let aspects: [(id: String, name: String)] = [
+        ("free", "Free"), ("original", "Original"), ("1:1", "1 : 1"), ("4:5", "4 : 5"),
+        ("5:7", "5 : 7"), ("16:9", "16 : 9"),
+    ]
+
+    var body: some View {
+        PanelSection("Crop & Geometry") {
+            HStack {
+                Toggle(isOn: $develop.isCropping) {
+                    Label("Crop Tool", systemImage: "crop")
+                }
+                .toggleStyle(.button)
+                .controlSize(.small)
+                .help("Open the crop tool (R)")
+                Spacer()
+                Button("Reset") { develop.resetCrop() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+
+            HStack {
+                Text("Aspect")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textSecondary)
+                Spacer()
+                Menu(aspectTitle) {
+                    ForEach(aspects, id: \.id) { aspect in
+                        Button(aspect.name) { develop.setCropAspect(aspect.id) }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                Button {
+                    swapAspect()
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right")
+                }
+                .buttonStyle(.plain)
+                .help("Swap between landscape and portrait")
+            }
+
+            HStack(spacing: 6) {
+                Text("Custom")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textSecondary)
+                Spacer()
+                TextField("", value: $customWidth, format: .number).frame(width: 40)
+                Text(":").foregroundStyle(Theme.textTertiary)
+                TextField("", value: $customHeight, format: .number).frame(width: 40)
+                Button("Apply") {
+                    develop.setCropAspect("\(max(customWidth, 1)):\(max(customHeight, 1))")
+                }
+                .controlSize(.small)
+            }
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.small)
+
+            HStack(spacing: 8) {
+                iconButton("rotate.left", "Rotate left") { develop.rotate(clockwise: false) }
+                iconButton("rotate.right", "Rotate right") { develop.rotate(clockwise: true) }
+                iconButton("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip horizontal") {
+                    develop.update("Flip Horizontal") { $0.flipHorizontal.toggle() }
+                }
+                iconButton("arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip vertical") {
+                    develop.update("Flip Vertical") { $0.flipVertical.toggle() }
+                }
+                Spacer()
+            }
+
+            ForEach(Adjustments.geometry) { DescriptorSlider(descriptor: $0) }
+        }
+    }
+
+    private var aspectTitle: String {
+        aspects.first { $0.id == develop.settings.cropAspect }?.name
+            ?? develop.settings.cropAspect.replacingOccurrences(of: ":", with: " : ")
+    }
+
+    private func swapAspect() {
+        let parts = develop.settings.cropAspect.split(separator: ":")
+        guard parts.count == 2 else { return }
+        develop.setCropAspect("\(parts[1]):\(parts[0])")
+    }
+
+    private func iconButton(_ systemImage: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12))
+                .frame(width: 30, height: 24)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.panelRaised))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.textPrimary)
+        .help(help)
+    }
+}
+
+private struct MaskSection: View {
+    @EnvironmentObject private var develop: DevelopViewModel
+
+    var body: some View {
+        PanelSection("Masks") {
+            HStack {
+                Menu("Add Mask") {
+                    ForEach(MaskKind.allCases, id: \.self) { kind in
+                        Button(kind.displayName) { develop.addMask(kind) }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                Spacer()
+                Toggle("Show Overlay", isOn: $develop.showMaskOverlay)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.system(size: 10))
+            }
+
+            if develop.settings.masks.isEmpty {
+                Text("Masks apply adjustments to part of the photograph.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+
+            ForEach(develop.settings.masks) { mask in
+                HStack(spacing: 6) {
+                    Button {
+                        develop.updateMask(mask.id, label: mask.isEnabled ? "Disable Mask" : "Enable Mask") {
+                            $0.isEnabled.toggle()
+                        }
+                    } label: {
+                        Image(systemName: mask.isEnabled ? "eye" : "eye.slash")
+                    }
+                    .buttonStyle(.plain)
+                    Text(mask.name)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        develop.removeMask(mask.id)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Delete mask")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(develop.selectedMaskID == mask.id ? Theme.gold : Theme.textPrimary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 5)
+                    .fill(develop.selectedMaskID == mask.id ? Theme.goldMuted : Theme.panelRaised))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    develop.selectedMaskID = develop.selectedMaskID == mask.id ? nil : mask.id
+                }
+            }
+
+            if let mask = develop.selectedMask {
+                MaskEditor(mask: mask)
+            }
+        }
+    }
+}
+
+private struct MaskEditor: View {
+    @EnvironmentObject private var develop: DevelopViewModel
+    let mask: Mask
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Toggle("Invert", isOn: Binding(
+                get: { mask.isInverted },
+                set: { value in develop.updateMask(mask.id, label: "Invert Mask") { $0.isInverted = value } }))
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(.system(size: 11))
+
+            if mask.kind == .subject || mask.kind == .background || mask.kind == .people {
+                Text("Detected on this Mac. Nothing is sent anywhere.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+
+            ForEach(mask.kind.parameters, id: \.key) { parameter in
+                AdjustmentSlider(title: parameter.name, range: parameter.range,
+                                 defaultValue: parameter.defaultValue,
+                                 fractionDigits: parameter.range.upperBound > 10 ? 0 : 2,
+                                 value: develop.maskParameterBinding(mask.id, parameter),
+                                 onCommit: { develop.commit("Mask \(parameter.name)") })
+            }
+
+            Text("Adjustments inside the mask")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .padding(.top, 4)
+            ForEach(Adjustments.local) { descriptor in
+                AdjustmentSlider(title: descriptor.name, range: descriptor.range,
+                                 defaultValue: descriptor.defaultValue, fractionDigits: descriptor.fractionDigits,
+                                 value: develop.maskAdjustmentBinding(mask.id, descriptor),
+                                 onCommit: { develop.commit("Mask \(descriptor.name)") })
+            }
+        }
+        .padding(.top, 4)
+    }
+}
+
+/// Left-hand panel: the editing history. Click any step to return to it.
+struct HistoryPanel: View {
+    @EnvironmentObject private var develop: DevelopViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                SectionHeading(title: "History")
+                Button {
+                    develop.undo()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                }
+                .disabled(!develop.canUndo)
+                .help("Undo (⌘Z)")
+                Button {
+                    develop.redo()
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                }
+                .disabled(!develop.canRedo)
+                .help("Redo (⇧⌘Z)")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.textSecondary)
+            .padding(12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(Array(develop.history.steps.enumerated()).reversed(), id: \.element.id) { index, step in
+                        let isCurrent = index == develop.history.currentIndex
+                        let isUndone = index > develop.history.currentIndex
+                        Button {
+                            develop.jump(to: index)
+                        } label: {
+                            Text(step.label)
+                                .font(.system(size: 11))
+                                .lineLimit(1)
+                                .foregroundStyle(isCurrent ? Theme.gold : (isUndone ? Theme.textTertiary : Theme.textPrimary))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(isCurrent ? Theme.goldMuted : Color.clear))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+
+            Button("Reset All Edits") { develop.resetAll() }
+                .controlSize(.small)
+                .disabled(develop.settings.isDefault)
+                .padding(12)
+        }
+        .background(Theme.panel)
+    }
+}
