@@ -23,10 +23,16 @@ jobs:
           xcodebuild -project Rosina.xcodeproj -scheme Rosina -configuration Debug \
             -destination 'platform=macOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | head -300
+      - name: Run the tests
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/RosinaKit 2>&1 | tee test.log | grep -E "error:|Executed .* tests|failed" | tail -40
       - name: Upload the build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: build.log
+          path: |
+            build.log
+            test.log
           retention-days: 7
