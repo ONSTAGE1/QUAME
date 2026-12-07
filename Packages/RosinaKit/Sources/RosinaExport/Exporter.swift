@@ -34,6 +34,8 @@ public struct ExportSummary: Sendable {
     public var exported: [ExportedFile] = []
     public var failures: [(fileName: String, reason: String)] = []
     public var wasCancelled = false
+
+    public init() {}
 }
 
 /// Renders edited photographs to new files. It writes only to paths chosen by
