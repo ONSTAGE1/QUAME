@@ -1,9 +1,9 @@
-# XcodeGen specification — an alternative way to produce QUAME.xcodeproj.
+# XcodeGen specification — an alternative way to produce Rosina.xcodeproj.
 # Only needed if the committed project does not open in your Xcode version:
 #   brew install xcodegen && xcodegen generate
-name: QUAME
+name: Rosina
 options:
-  bundleIdPrefix: com.quame
+  bundleIdPrefix: com.rosina
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
@@ -13,43 +13,45 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
 packages:
-  QuameKit:
-    path: Packages/QuameKit
+  RosinaKit:
+    path: Packages/RosinaKit
 targets:
-  QUAME:
+  Rosina:
     type: application
     platform: macOS
     sources:
-      - path: QUAME
+      - path: Rosina
     dependencies:
-      - package: QuameKit
-        product: QuameCatalogue
-      - package: QuameKit
-        product: QuameLibrary
-      - package: QuameKit
-        product: QuameModules
-      - package: QuameKit
-        product: QuameDevelop
-      - package: QuameKit
-        product: QuameRender
-      - package: QuameKit
-        product: QuameExport
-      - package: QuameKit
-        product: QuameCulling
-      - package: QuameKit
-        product: QuamePresets
-      - package: QuameKit
-        product: QuameClaude
-      - package: QuameKit
-        product: QuameAssistant
-      - package: QuameKit
-        product: QuameAIModels
+      - package: RosinaKit
+        product: RosinaCatalogue
+      - package: RosinaKit
+        product: RosinaLibrary
+      - package: RosinaKit
+        product: RosinaModules
+      - package: RosinaKit
+        product: RosinaDevelop
+      - package: RosinaKit
+        product: RosinaRender
+      - package: RosinaKit
+        product: RosinaExport
+      - package: RosinaKit
+        product: RosinaCulling
+      - package: RosinaKit
+        product: RosinaPresets
+      - package: RosinaKit
+        product: RosinaClaude
+      - package: RosinaKit
+        product: RosinaAssistant
+      - package: RosinaKit
+        product: RosinaAIModels
+      - package: RosinaKit
+        product: RosinaPlugins
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.quame.app
-        PRODUCT_NAME: QUAME
+        PRODUCT_BUNDLE_IDENTIFIER: com.rosina.app
+        PRODUCT_NAME: Rosina
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: QUAME
+        INFOPLIST_KEY_CFBundleDisplayName: Rosina
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.photography
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
         ENABLE_HARDENED_RUNTIME: YES

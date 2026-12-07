@@ -7,11 +7,11 @@ Apple frameworks available. That determines what has and has not been verified.
 
 | Part | Status |
 | --- | --- |
-| `QuameCatalogue` (SQLite catalogue) | Compiled and unit-tested with Swift 6.0.3 on Linux: 8 tests pass |
-| `QuameLibrary` file detection and import | Compiled and unit-tested on Linux: 8 tests pass |
-| `QuameLibrary` ImageIO metadata reader and thumbnail generator | **Not compiled.** ImageIO exists only on Apple platforms |
-| `QUAME` app target (SwiftUI / AppKit, about 1,900 lines) | **Not compiled, never launched.** Passes a Swift syntax check only |
-| `QUAME.xcodeproj` | **Written by hand, never opened in Xcode.** Internal references checked by script |
+| `RosinaCatalogue` (SQLite catalogue) | Compiled and unit-tested with Swift 6.0.3 on Linux: 8 tests pass |
+| `RosinaLibrary` file detection and import | Compiled and unit-tested on Linux: 8 tests pass |
+| `RosinaLibrary` ImageIO metadata reader and thumbnail generator | **Not compiled.** ImageIO exists only on Apple platforms |
+| `Rosina` app target (SwiftUI / AppKit, about 1,900 lines) | **Not compiled, never launched.** Passes a Swift syntax check only |
+| `Rosina.xcodeproj` | **Written by hand, never opened in Xcode.** Internal references checked by script |
 | Real photographs (Canon EOS R6 Mark II CR3, JPEG) | **Not tested.** No photographs were available |
 
 So the first build on a Mac is the real compile step for the interface. Expect
@@ -36,7 +36,7 @@ real photographs.
 
 ## First checks to make on a Mac
 
-1. Open `QUAME.xcodeproj`, build, and fix any compiler errors.
+1. Open `Rosina.xcodeproj`, build, and fix any compiler errors.
 2. Run `./Scripts/test.sh` (this also compiles the ImageIO code).
 3. Import a folder of EOS R6 Mark II CR3 + JPEG files. Confirm thumbnails,
    EXIF in the info panel, and the full-resolution loupe.
@@ -48,7 +48,7 @@ real photographs.
 - RAW decoding uses Apple's ImageIO, so camera support equals what the
   installed macOS supports. LibRaw arrives in Phase 2.
 - The app is not sandboxed and not notarised (local development build).
-- If an original is moved or renamed outside QUAME, its catalogue entry shows
+- If an original is moved or renamed outside Rosina, its catalogue entry shows
   "Original file not found"; there is no relink yet.
 - Up/down arrow navigation and very large catalogues (tens of thousands of
   photographs) load the whole filtered list into memory; no paging yet.

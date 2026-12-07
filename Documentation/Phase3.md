@@ -15,9 +15,9 @@
    a burst; look-alike frames within 60 s are grouped as similar.
 4. **Categories.** Technical failures (out of focus, motion blur, badly over-
    or underexposed) → Reject. In a group, the best usable frame is the
-   recommendation and the rest → Duplicates. Otherwise score ≥ 72 → QUAME
+   recommendation and the rest → Duplicates. Otherwise score ≥ 72 → Rosina
    Select, ≥ 55 → Excellent, else Review. Closed eyes always → Review.
-5. **Decisions.** The photographer's category overrides QUAME's and is saved
+5. **Decisions.** The photographer's category overrides Rosina's and is saved
    separately from the analysis. Changing weights re-scores instantly from
    the stored measurements; no re-analysis is needed.
 

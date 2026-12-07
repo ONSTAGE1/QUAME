@@ -28,7 +28,7 @@ person/subject masks:
 | Claude tools, confirmation gate, request format, conversation loop, MCP protocol | Compiled and tested: 11 tests |
 | Tools against the catalogue, approval queue | Compiled and tested: 4 tests |
 | Tiling, model discovery | Compiled and tested: 4 tests |
-| `quame-mcp` executable | Built and run end to end on Linux |
+| `rosina-mcp` executable | Built and run end to end on Linux |
 | Retouch rendering (Core Image + Vision) | **Not compiled.** Syntax check only |
 | Core ML model loader, Keychain | **Not compiled.** Syntax check only |
 | All workspaces and the Claude panel | **Not compiled, never launched** |

@@ -1,11 +1,11 @@
-# QUAME status
+# Rosina status
 
 All eight phases of the brief have been written. This page is the honest
 summary of where that leaves the project.
 
 ## The one thing to know
 
-**QUAME has never been compiled as an application or run.** It was written
+**Rosina has never been compiled as an application or run.** It was written
 in a Linux environment without macOS, Xcode, Metal, Core Image, Core ML,
 Vision or SwiftUI, and without a single real photograph.
 

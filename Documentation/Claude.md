@@ -1,6 +1,6 @@
 # Claude integration
 
-Claude is optional. QUAME is fully functional without a key and offline.
+Claude is optional. Rosina is fully functional without a key and offline.
 
 ## What Claude can and cannot do
 
@@ -18,7 +18,7 @@ moves, renames or overwrites a photograph, and none that exports on its own.
 | `create_preset`, `set_rating`, `set_culling_category` | **Needs approval** | Save a preset; rate; categorise (rejecting only labels) |
 
 **Privacy.** Claude receives your messages, file names, camera and exposure
-metadata, ratings, edit settings and QUAME's analysis numbers. It never
+metadata, ratings, edit settings and Rosina's analysis numbers. It never
 receives a photograph: this version has no code that uploads an image, so
 Claude cannot see pictures and is told to say so.
 
@@ -27,22 +27,22 @@ Claude cannot see pictures and is told to say so.
 
 ## External Claude clients (MCP)
 
-`quame-mcp` is a Model Context Protocol server over standard input/output.
+`rosina-mcp` is a Model Context Protocol server over standard input/output.
 Build it:
 
 ```bash
-swift build -c release --package-path Packages/QuameKit --product quame-mcp
+swift build -c release --package-path Packages/RosinaKit --product rosina-mcp
 ```
 
-The binary is at `Packages/QuameKit/.build/release/quame-mcp`. Register that
+The binary is at `Packages/RosinaKit/.build/release/rosina-mcp`. Register that
 path as a stdio MCP server in your Claude client. With Claude Code:
 
 ```bash
-claude mcp add quame /full/path/to/quame-mcp
+claude mcp add rosina /full/path/to/rosina-mcp
 ```
 
 Read tools answer straight from the catalogue. Anything that would change
-QUAME is **queued, not applied**: it appears in QUAME's Claude panel under
+Rosina is **queued, not applied**: it appears in Rosina's Claude panel under
 "Requests from an external Claude", where you approve or decline it.
 
 ## Verification
@@ -50,7 +50,7 @@ QUAME is **queued, not applied**: it appears in QUAME's Claude panel under
 Compiled and tested on Linux: the tool catalogue, the confirmation gate, the
 request format, the conversation loop (against a scripted fake server), the
 MCP protocol, every tool against a real catalogue, and the approval queue.
-`quame-mcp` was built and exercised end to end on Linux.
+`rosina-mcp` was built and exercised end to end on Linux.
 
 Not verified: a real request to Anthropic's API (no key was available), the
 Keychain code, and the Claude panel interface.

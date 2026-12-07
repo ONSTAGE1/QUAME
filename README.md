@@ -1,4 +1,4 @@
-# QUAME
+# Rosina
 
 Professional photography editing, RAW development and AI retouching for macOS.
 *Your Vision. Your Workflow. Your Edit.*
@@ -19,13 +19,13 @@ is verified, what is not, and what from the brief is not built.
 ## Build and run
 
 ```bash
-open QUAME.xcodeproj
+open Rosina.xcodeproj
 ```
 
-Select the **QUAME** scheme and press Run (⌘R). Or from Terminal:
+Select the **Rosina** scheme and press Run (⌘R). Or from Terminal:
 
 ```bash
-xcodebuild -project QUAME.xcodeproj -scheme QUAME -configuration Debug build
+xcodebuild -project Rosina.xcodeproj -scheme Rosina -configuration Debug build
 ```
 
 If Xcode will not open the project file, regenerate it from `project.yml`:
@@ -48,10 +48,10 @@ xcodegen generate
 
 | Area | What works |
 | --- | --- |
-| Interface | Neutral grey interface in the style of professional photo editors: module picker across the top, collapsible left and right panels with triangle headers, histogram, single-line sliders with colour tracks, numbered grid cells, filmstrip with an information bar |
+| Interface | Neutral grey interface in the style of classic professional photo editors: module picker across the top, collapsible left and right panels with triangle headers, histogram, single-line sliders with colour tracks, numbered grid cells, filmstrip with an information bar |
 | Import | Files, folders and whole sessions (recursive) via ⇧⌘I, the Import button, or drag and drop; progress and cancel; re-import never duplicates |
 | File detection | By file content, not just extension: Canon CR3, JPEG, CR2, NEF, ARW, RAF, DNG, TIFF, PNG, HEIF, PSD |
-| Catalogue | SQLite at `~/Library/Application Support/QUAME/Catalogue.sqlite`; persists between launches; stores a reference to each original |
+| Catalogue | SQLite at `~/Library/Application Support/Rosina/Catalogue.sqlite`; persists between launches; stores a reference to each original |
 | Metadata | Camera, lens, ISO, aperture, shutter, focal length, capture date, dimensions (via ImageIO) |
 | Thumbnails | Generated in the background, cached on disk in Application Support, rebuilt on demand |
 | Browser | Adjustable grid; loupe with full-resolution decode, pinch / ⌘= / ⌘− zoom, drag to pan, double-click for fit ↔ 100% |
@@ -79,7 +79,7 @@ xcodegen generate
 | Analysis | Runs automatically after import (or on demand), on this Mac only: sharpness, motion blur, exposure and clipping, faces, eye openness, main subject, look-alike hash |
 | Grouping | Bursts (by capture time) and similar frames (by time and appearance); the strongest frame of each group is identified |
 | Scoring | A 0–100 quality score from sharpness, expression, composition and exposure, with adjustable importance for each |
-| Categories | QUAME Select, Excellent, Review, Duplicates, Reject |
+| Categories | Rosina Select, Excellent, Review, Duplicates, Reject |
 | Recommendations | Best 30 / 50 / 100, everything above a chosen score, best of every burst |
 | Decisions | Accept, or move any photograph to any category; your decision always overrides the recommendation and is saved. Nothing is ever deleted |
 
@@ -91,7 +91,7 @@ xcodegen generate
 | Hair AI | Flyaway removal around the head outline, eyebrow strays, fine facial hair, assisted and manual removal brushes, area overlay, before/after slider |
 | Fabric AI | Wrinkle and fold reduction that keeps weave and stitching; automatic clothing area or painted areas |
 | Magic Studio | Object removal brush, dust removal, background removal, replacement (colour or image) and blur, subject light, 2× enlargement on export |
-| Presets | 16 built-in presets in 8 categories, strength, live previews, save, import XMP, import/export QUAME presets, camera profiles, batch apply, reference matching |
+| Presets | 16 built-in presets in 8 categories, strength, live previews, save, import XMP, import/export Rosina presets, camera profiles, batch apply, reference matching |
 | Claude | Optional panel; 16 approved tools; every change needs your approval; key in Keychain; MCP server for external Claude clients |
 | AI model manager | Tiled processing, model discovery and versions, Core ML loading, system report in Settings |
 
@@ -127,9 +127,9 @@ the catalogue entry and its cached thumbnail, never the file.
 ## Project structure
 
 ```
-QUAME.xcodeproj            Xcode project (app target)
+Rosina.xcodeproj            Xcode project (app target)
 project.yml                XcodeGen spec for the same project
-QUAME/                     App target
+Rosina/                     App target
   Application/             App entry point, workspaces, storage paths
   Interface/               Root window, module picker, settings
     Library/               Library workspace views and view model
@@ -140,28 +140,38 @@ QUAME/                     App target
     Presets/               Presets workspace
     Claude/                Claude panel
     Shared/                Theme, rating and label controls, keyboard
-Packages/QuameKit/         Non-UI modules (Swift package)
-  Sources/QuameCatalogue/  Catalogue Database (SQLite)
-  Sources/QuameLibrary/    File detection, import, metadata, thumbnails
-  Sources/QuameDevelop/    Edit model, colour maths, curves, geometry, masks, history
-  Sources/QuameRender/     RAW decoding and Core Image rendering pipeline
-  Sources/QuameExport/     Naming templates, overwrite safety, file writer
-  Sources/QuameCulling/    Image analysis, scoring, grouping, categories, recommendations
-  Sources/QuamePresets/    Presets, built-in looks, XMP import, reference matching
-  Sources/QuameClaude/     Approved tools, confirmation gate, API client, MCP protocol
-  Sources/QuameAssistant/  Connects Claude's tools to the catalogue
-  Sources/QuameAIModels/   Tiling, model discovery, Core ML loading
-  Sources/quame-mcp/       MCP server executable
-  Sources/QuameModules/    Registry of every module and its phase
+Packages/RosinaKit/         Non-UI modules (Swift package)
+  Sources/RosinaCatalogue/  Catalogue Database (SQLite)
+  Sources/RosinaLibrary/    File detection, import, metadata, thumbnails
+  Sources/RosinaDevelop/    Edit model, colour maths, curves, geometry, masks, history
+  Sources/RosinaRender/     RAW decoding and Core Image rendering pipeline
+  Sources/RosinaExport/     Naming templates, overwrite safety, file writer
+  Sources/RosinaCulling/    Image analysis, scoring, grouping, categories, recommendations
+  Sources/RosinaPresets/    Presets, built-in looks, XMP import, reference matching
+  Sources/RosinaClaude/     Approved tools, confirmation gate, API client, MCP protocol
+  Sources/RosinaAssistant/  Connects Claude's tools to the catalogue
+  Sources/RosinaAIModels/   Tiling, model discovery, Core ML loading
+  Sources/rosina-mcp/       MCP server executable
+  Sources/RosinaModules/    Registry of every module and its phase
   Tests/                   Unit tests
 Documentation/             Phase reports
 Scripts/                   Helper scripts
 ```
 
+## Plugins
+
+Settings › Plugins switches each plugin on or off.
+
+| Plugin | What it does |
+| --- | --- |
+| Claude | Optional assistant (see below). Uses the internet; needs an Anthropic API key |
+| Edit In | Sends a rendered copy of the selected photographs (TIFF 16-bit by default) to any Mac app you add, such as a retouching app. The copy goes to Pictures › Rosina Edits and into the catalogue; when you return to Rosina, changes the other app saved are picked up. Photo › Edit In, ⌥⌘E, or right-click › Edit In |
+| Pixieset | Delivery collections, one per client gallery. Add finished photographs, then Export › Deliver to Pixieset prepares the new and edited ones as sRGB JPEGs in Pictures › Rosina Deliveries, shows the folder and opens the collection in Pixieset for you to drag them in. Rosina does not sign in to Pixieset or upload by itself |
+
 ## Using Claude
 
 Open the Claude panel from the top bar and add an Anthropic API key (stored in
-the Keychain). Claude receives text, metadata and QUAME's analysis numbers,
+the Keychain). Claude receives text, metadata and Rosina's analysis numbers,
 never photographs. See [Documentation/Claude.md](Documentation/Claude.md) for
 the tool list and for connecting an external Claude client through MCP.
 

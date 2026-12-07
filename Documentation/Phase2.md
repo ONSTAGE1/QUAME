@@ -2,19 +2,19 @@
 
 ## How the editing engine is built
 
-- **Edit model** (`QuameDevelop`): one `EditSettings` value per photograph —
+- **Edit model** (`RosinaDevelop`): one `EditSettings` value per photograph —
   scalar adjustments, tone curves, crop, rotation, profile and masks. It is
   saved as JSON in the catalogue (`edits` table, schema version 2) together
   with the history. The original file is never written.
-- **Colour maths** (`QuameDevelop`): contrast, highlights, shadows, whites,
+- **Colour maths** (`RosinaDevelop`): contrast, highlights, shadows, whites,
   blacks, curves, HSL, mixer, grading, calibration, vibrance, saturation and
   profiles are pure Swift functions. They are baked into a 32³ colour lookup
   table, which the renderer applies on the GPU.
-- **Renderer** (`QuameRender`): Core Image. Order: noise reduction → exposure
+- **Renderer** (`RosinaRender`): Core Image. Order: noise reduction → exposure
   and white balance in linear light → lookup table → masks → texture, clarity,
   sharpening → geometry → vignette → grain. The Develop preview renders a
   2560-pixel proxy; export renders the full-resolution original.
-- **Export** (`QuameExport`): destination paths come from `ExportPlanner`,
+- **Export** (`RosinaExport`): destination paths come from `ExportPlanner`,
   which refuses any path that is an original photograph or an existing file.
 
 ## Verification status
@@ -23,11 +23,11 @@ Written in a Linux environment without macOS, Xcode or Apple frameworks.
 
 | Part | Status |
 | --- | --- |
-| `QuameDevelop` (edit model, colour maths, curves, geometry, mask maths, history) | Compiled and unit-tested on Linux: 20 tests pass |
-| `QuameCatalogue` edit storage (schema v2) | Compiled and unit-tested on Linux: 3 new tests pass |
-| `QuameExport` naming templates and overwrite safety | Compiled and unit-tested on Linux: 4 tests pass |
-| `QuameRender` (RAW decode, Core Image pipeline, Vision masks) | **Not compiled.** Syntax check only |
-| `QuameExport` file writer | **Not compiled.** Syntax check only |
+| `RosinaDevelop` (edit model, colour maths, curves, geometry, mask maths, history) | Compiled and unit-tested on Linux: 20 tests pass |
+| `RosinaCatalogue` edit storage (schema v2) | Compiled and unit-tested on Linux: 3 new tests pass |
+| `RosinaExport` naming templates and overwrite safety | Compiled and unit-tested on Linux: 4 tests pass |
+| `RosinaRender` (RAW decode, Core Image pipeline, Vision masks) | **Not compiled.** Syntax check only |
+| `RosinaExport` file writer | **Not compiled.** Syntax check only |
 | Develop and Export workspaces (SwiftUI) | **Not compiled, never launched.** Syntax check only |
 | Any real photograph, including R6 Mark II CR3 | **Not tested** |
 
@@ -55,7 +55,7 @@ These were in the Phase 2 scope of the brief and are **not** built:
   need segmentation models (planned with the AI phases). Brush is not built.
 - **AI denoising.** Only conventional noise reduction.
 - **DNG and PSD export.**
-- **Camera-specific colour profiles.** The five profiles are QUAME looks, not
+- **Camera-specific colour profiles.** The five profiles are Rosina looks, not
   per-camera calibrations.
 
 ## Known limitations
