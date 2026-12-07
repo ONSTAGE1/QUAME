@@ -6,7 +6,7 @@ import Foundation
 /// The catalogue never opens original photographs for writing. Removing a
 /// photograph from the catalogue removes only its catalogue row.
 public final class Catalogue: @unchecked Sendable {
-    public static let currentSchemaVersion = 6
+    public static let currentSchemaVersion = 7
 
     public let url: URL?
     private let database: Database
@@ -193,6 +193,12 @@ public final class Catalogue: @unchecked Sendable {
             );
             PRAGMA user_version = 6;
             """, rebuildsTables: true),
+        // Locations, for the map.
+        Migration(version: 7, sql: """
+            ALTER TABLE photos ADD COLUMN latitude REAL;
+            ALTER TABLE photos ADD COLUMN longitude REAL;
+            PRAGMA user_version = 7;
+            """),
     ]
 
     private func configureAndMigrate() throws {
@@ -237,8 +243,8 @@ public final class Catalogue: @unchecked Sendable {
                 INSERT OR IGNORE INTO photos
                 (original_path, file_name, folder_path, file_type, is_raw, file_size, file_modified_at,
                  pixel_width, pixel_height, capture_date, camera_make, camera_model, lens_model,
-                 iso, aperture, shutter_speed, focal_length, imported_at, import_name)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 iso, aperture, shutter_speed, focal_length, imported_at, import_name, latitude, longitude)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, [
                     .text(photo.originalPath),
                     .text(url.lastPathComponent),
@@ -259,6 +265,8 @@ public final class Catalogue: @unchecked Sendable {
                     Self.value(photo.focalLength),
                     .real(importedAt.timeIntervalSince1970),
                     Self.value(photo.importName),
+                    Self.value(photo.latitude),
+                    Self.value(photo.longitude),
                 ])
             guard changed == 1 else { return nil }
             return try self.photo(id: database.lastInsertRowID)
@@ -282,6 +290,22 @@ public final class Catalogue: @unchecked Sendable {
         try database.transaction {
             for id in ids {
                 try database.execute("DELETE FROM photos WHERE id = ?", [.integer(id)])
+            }
+        }
+    }
+
+    // MARK: Locations
+
+    /// Sets (or with `nil` clears) where photographs were taken.
+    public func setLocation(latitude: Double?, longitude: Double?, forPhotoIDs ids: [Int64]) throws {
+        let valid = latitude.map { (-90...90).contains($0) } ?? true && longitude.map { (-180...180).contains($0) } ?? true
+        guard valid, (latitude == nil) == (longitude == nil) else {
+            throw DatabaseError(code: 20, message: "Not a valid location")
+        }
+        try database.transaction {
+            for id in ids {
+                try database.execute("UPDATE photos SET latitude = ?, longitude = ? WHERE id = ?",
+                                     [Self.value(latitude), Self.value(longitude), .integer(id)])
             }
         }
     }
@@ -317,7 +341,7 @@ public final class Catalogue: @unchecked Sendable {
         return try database.transaction {
             let existing = Int(try database.query("SELECT COUNT(*) AS n FROM photos WHERE master_id = ?",
                                                   [.integer(master)]).first?["n"].int64 ?? 0)
-            let columns = "original_path, file_name, folder_path, file_type, is_raw, file_size, file_modified_at, pixel_width, pixel_height, capture_date, camera_make, camera_model, lens_model, iso, aperture, shutter_speed, focal_length, rating, color_label, flag, title, caption"
+            let columns = "original_path, file_name, folder_path, file_type, is_raw, file_size, file_modified_at, pixel_width, pixel_height, capture_date, camera_make, camera_model, lens_model, iso, aperture, shutter_speed, focal_length, rating, color_label, flag, title, caption, latitude, longitude"
             try database.execute("""
                 INSERT INTO photos (\(columns), imported_at, master_id, copy_name)
                 SELECT \(columns), ?, ?, ? FROM photos WHERE id = ?
@@ -861,7 +885,9 @@ public final class Catalogue: @unchecked Sendable {
             title: row["title"].string,
             caption: row["caption"].string,
             masterID: row["master_id"].int64,
-            copyName: row["copy_name"].string
+            copyName: row["copy_name"].string,
+            latitude: row["latitude"].double,
+            longitude: row["longitude"].double
         )
     }
 }

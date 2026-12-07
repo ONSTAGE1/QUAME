@@ -3,7 +3,7 @@ import RosinaModules
 
 /// The ten Rosina workspaces (modules), chosen in the module picker.
 enum Workspace: String, CaseIterable, Identifiable {
-    case library, develop, culling, portrait, hair, fabric, magic, presets, export, settings
+    case library, develop, culling, portrait, hair, fabric, magic, map, book, slideshow, print, web, presets, export, settings
 
     var id: String { rawValue }
 
@@ -16,6 +16,11 @@ enum Workspace: String, CaseIterable, Identifiable {
         case .hair: return "Hair AI"
         case .fabric: return "Fabric AI"
         case .magic: return "Magic Studio"
+        case .map: return "Map"
+        case .book: return "Book"
+        case .slideshow: return "Slideshow"
+        case .print: return "Print"
+        case .web: return "Web"
         case .presets: return "Presets"
         case .export: return "Export"
         case .settings: return "Settings"
@@ -43,6 +48,11 @@ enum Workspace: String, CaseIterable, Identifiable {
         case .hair: return "scribble.variable"
         case .fabric: return "tshirt"
         case .magic: return "wand.and.stars"
+        case .map: return "map"
+        case .book: return "book"
+        case .slideshow: return "play.rectangle"
+        case .print: return "printer"
+        case .web: return "globe"
         case .presets: return "square.stack.3d.up"
         case .export: return "square.and.arrow.up"
         case .settings: return "gearshape"

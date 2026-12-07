@@ -117,6 +117,16 @@ struct RootView: View {
             RetouchWorkspaceView(kind: .fabric)
         case .magic:
             RetouchWorkspaceView(kind: .magic)
+        case .map:
+            MapWorkspaceView()
+        case .book:
+            BookWorkspaceView()
+        case .slideshow:
+            SlideshowWorkspaceView()
+        case .print:
+            PrintWorkspaceView()
+        case .web:
+            WebWorkspaceView()
         case .presets:
             PresetsWorkspaceView()
         case .export:
@@ -152,6 +162,7 @@ struct TopBar: View {
                 moduleRow(fontSize: 15)
                 moduleRow(fontSize: 13)
                 moduleRow(fontSize: 11)
+                compactModules
             }
             HStack(spacing: 12) {
                 if plugins.isEnabled("claude") {
@@ -207,6 +218,27 @@ struct TopBar: View {
                     .onTapGesture { appState.workspace = module }
                     .help(module.title)
             }
+        }
+    }
+
+    /// On narrow windows: the main modules, with the rest in a menu.
+    private var compactModules: some View {
+        HStack(spacing: 10) {
+            ForEach([Workspace.library, .develop], id: \.self) { module in
+                Text(module.moduleName)
+                    .font(.system(size: 13, weight: appState.workspace == module ? .regular : .light))
+                    .foregroundStyle(appState.workspace == module ? Theme.accent : Theme.textTertiary)
+                    .onTapGesture { appState.workspace = module }
+            }
+            Menu {
+                ForEach(modules.filter { $0 != .library && $0 != .develop }) { module in
+                    Button(module.title) { appState.workspace = module }
+                }
+            } label: {
+                Text([Workspace.library, .develop].contains(appState.workspace) ? "More" : appState.workspace.moduleName)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
         }
     }
 

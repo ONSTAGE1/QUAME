@@ -1,6 +1,7 @@
 #if canImport(ImageIO)
 import Foundation
 import ImageIO
+import RosinaCatalogue
 
 /// Reads EXIF metadata through Apple's ImageIO, which understands Canon CR3
 /// (including the EOS R6 Mark II) and the other RAW formats macOS supports.
@@ -39,6 +40,15 @@ public struct ImageIOMetadataReader: MetadataReading {
             metadata.shutterSpeed = (exif[kCGImagePropertyExifExposureTime] as? NSNumber)?.doubleValue
             metadata.focalLength = (exif[kCGImagePropertyExifFocalLength] as? NSNumber)?.doubleValue
             metadata.lensModel = Self.clean(exif[kCGImagePropertyExifLensModel] as? String)
+        }
+        if let gps = properties[kCGImagePropertyGPSDictionary] as? [CFString: Any],
+           let location = GPS.coordinate(
+               latitude: (gps[kCGImagePropertyGPSLatitude] as? NSNumber)?.doubleValue,
+               latitudeRef: gps[kCGImagePropertyGPSLatitudeRef] as? String,
+               longitude: (gps[kCGImagePropertyGPSLongitude] as? NSNumber)?.doubleValue,
+               longitudeRef: gps[kCGImagePropertyGPSLongitudeRef] as? String) {
+            metadata.latitude = location.latitude
+            metadata.longitude = location.longitude
         }
         if metadata.lensModel == nil,
            let aux = properties[kCGImagePropertyExifAuxDictionary] as? [CFString: Any] {

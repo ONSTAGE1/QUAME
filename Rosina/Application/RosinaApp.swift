@@ -13,6 +13,7 @@ struct RosinaApp: App {
     @StateObject private var presets = PresetsViewModel()
     @StateObject private var claude = ClaudeViewModel()
     @StateObject private var plugins = PluginsViewModel()
+    @StateObject private var output = OutputViewModel()
 
     var body: some Scene {
         WindowGroup("Rosina") {
@@ -25,6 +26,7 @@ struct RosinaApp: App {
                 .environmentObject(presets)
                 .environmentObject(claude)
                 .environmentObject(plugins)
+                .environmentObject(output)
                 .frame(minWidth: 1100, minHeight: 680)
                 .preferredColorScheme(.dark)
         }

@@ -184,6 +184,18 @@ Scripts/                   Helper scripts
 | Brush masks | Masks › Add Mask › Brush, then Paint or Erase. Strokes are stored on the uncropped photograph |
 | Lens corrections | Distortion, red/cyan and blue/yellow fringe, lens vignetting. Manual only: Rosina has no lens-profile database |
 
+## Output modules
+
+All output modules use the selected photographs, or every photograph in view when fewer than two are selected, rendered with their edits.
+
+| Module | What it does |
+| --- | --- |
+| Map | Shows photographs with a GPS location (read from the camera on import) on a map; place selected photographs by clicking the map, or remove their location |
+| Book | Page designs (one photo, full page, two across, two stacked, four, photo with caption), auto layout, per-page design, optional title page; saves a print-ready PDF at 300 ppi for any book printer |
+| Slideshow | Timing, cross-fade, shuffle, repeat, captions; plays with edits applied. Esc or a click stops |
+| Print | Paper sizes, orientation, rows and columns, margins, spacing, fit or fill, captions, repeat one photo per page; prints through the macOS print dialog or saves a PDF |
+| Web | A self-contained gallery folder (index.html, large images, thumbnails) with no scripts or tracking; open it locally or upload it to any web host |
+
 ## Plugins
 
 Settings › Plugins switches each plugin on or off.

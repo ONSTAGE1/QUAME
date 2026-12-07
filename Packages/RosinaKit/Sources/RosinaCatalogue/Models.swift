@@ -79,6 +79,10 @@ public struct PhotoRecord: Identifiable, Equatable, Sendable {
 
     public var originalURL: URL { URL(fileURLWithPath: originalPath) }
     public var isVirtualCopy: Bool { masterID != nil }
+    public var latitude: Double?
+    public var longitude: Double?
+    public var hasLocation: Bool { latitude != nil && longitude != nil }
+
     /// The file name, with the copy's name for a virtual copy.
     public var displayName: String { copyName.map { "\(fileName) (\($0))" } ?? fileName }
 }
@@ -102,6 +106,8 @@ public struct NewPhoto: Sendable {
     public var focalLength: Double?
     /// The file's name when it was imported, if it was renamed while copying.
     public var importName: String?
+    public var latitude: Double?
+    public var longitude: Double?
 
     public init(originalPath: String, fileType: String, isRaw: Bool, fileSize: Int64 = 0,
                 fileModifiedAt: Date? = nil, pixelWidth: Int? = nil, pixelHeight: Int? = nil,

@@ -201,6 +201,19 @@ final class LibraryViewModel: ObservableObject {
         }
     }
 
+    // MARK: Locations
+
+    /// Places the selection at a location, or clears it with `nil`.
+    func setLocation(_ coordinate: (latitude: Double, longitude: Double)?) {
+        guard let catalogue, !targetIDs.isEmpty else { return }
+        do {
+            try catalogue.setLocation(latitude: coordinate?.latitude, longitude: coordinate?.longitude, forPhotoIDs: targetIDs)
+            refreshRecords(targetIDs)
+        } catch {
+            notice = "Could not save the location: \(error)"
+        }
+    }
+
     // MARK: Collections
 
     @discardableResult

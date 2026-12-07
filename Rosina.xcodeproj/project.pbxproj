@@ -19,6 +19,7 @@
 		51A00000000000000000001A /* RosinaAssistant in Frameworks */ = {isa = PBXBuildFile; productRef = 51A00000000000000000002A /* RosinaAssistant */; };
 		51A00000000000000000001B /* RosinaAIModels in Frameworks */ = {isa = PBXBuildFile; productRef = 51A00000000000000000002B /* RosinaAIModels */; };
 		51A00000000000000000001C /* RosinaPlugins in Frameworks */ = {isa = PBXBuildFile; productRef = 51A00000000000000000002C /* RosinaPlugins */; };
+		51A00000000000000000001D /* RosinaOutput in Frameworks */ = {isa = PBXBuildFile; productRef = 51A00000000000000000002D /* RosinaOutput */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -50,6 +51,7 @@
 				51A00000000000000000001A /* RosinaAssistant in Frameworks */,
 				51A00000000000000000001B /* RosinaAIModels in Frameworks */,
 				51A00000000000000000001C /* RosinaPlugins in Frameworks */,
+				51A00000000000000000001D /* RosinaOutput in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -104,6 +106,7 @@
 				51A00000000000000000002A /* RosinaAssistant */,
 				51A00000000000000000002B /* RosinaAIModels */,
 				51A00000000000000000002C /* RosinaPlugins */,
+				51A00000000000000000002D /* RosinaOutput */,
 			);
 			productName = Rosina;
 			productReference = 51A000000000000000000001 /* Rosina.app */;
@@ -333,6 +336,10 @@
 		51A00000000000000000002C /* RosinaPlugins */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RosinaPlugins;
+		};
+		51A00000000000000000002D /* RosinaOutput */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RosinaOutput;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

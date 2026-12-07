@@ -46,6 +46,8 @@ targets:
         product: RosinaAIModels
       - package: RosinaKit
         product: RosinaPlugins
+      - package: RosinaKit
+        product: RosinaOutput
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.rosina.app

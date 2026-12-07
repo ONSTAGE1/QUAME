@@ -24,7 +24,7 @@ final class MigrationTests: XCTestCase {
         }
 
         let catalogue = try Catalogue(url: url)
-        XCTAssertEqual(try catalogue.schemaVersion(), 6)
+        XCTAssertEqual(try catalogue.schemaVersion(), Catalogue.currentSchemaVersion)
         let a = try XCTUnwrap(catalogue.photo(id: 7))
         XCTAssertEqual(a.rating, 4)
         XCTAssertEqual(a.colorLabel, .yellow)
@@ -212,5 +212,26 @@ final class SmartCollectionTests: XCTestCase {
         XCTAssertEqual(SmartCollection.decode(both.data), both)
         XCTAssertNil(SmartCollection.decode(Data("nope".utf8)))
         for field in SmartRule.Field.allCases { XCTAssertFalse(field.operators.isEmpty) }
+    }
+}
+
+final class LocationTests: XCTestCase {
+    func testLocationsStoreClearAndValidate() throws {
+        let catalogue = try Catalogue()
+        var new = NewPhoto(originalPath: "/a/1.JPG", fileType: "jpeg", isRaw: false)
+        new.latitude = 51.5
+        new.longitude = -0.12
+        let a = try XCTUnwrap(catalogue.add(new))
+        XCTAssertEqual(a.latitude, 51.5)
+        XCTAssertTrue(a.hasLocation)
+        let copy = try XCTUnwrap(catalogue.createVirtualCopy(of: a.id))
+        XCTAssertEqual(copy.longitude, -0.12)
+        try catalogue.setLocation(latitude: nil, longitude: nil, forPhotoIDs: [a.id])
+        XCTAssertFalse(try XCTUnwrap(catalogue.photo(id: a.id)).hasLocation)
+        try catalogue.setLocation(latitude: -33.9, longitude: 151.2, forPhotoIDs: [a.id])
+        XCTAssertEqual(try catalogue.photo(id: a.id)?.latitude, -33.9)
+        XCTAssertThrowsError(try catalogue.setLocation(latitude: 91, longitude: 0, forPhotoIDs: [a.id]))
+        XCTAssertThrowsError(try catalogue.setLocation(latitude: 10, longitude: nil, forPhotoIDs: [a.id]))
+        XCTAssertEqual(try catalogue.schemaVersion(), 7)
     }
 }

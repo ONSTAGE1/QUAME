@@ -14,6 +14,8 @@ public struct PhotoMetadata: Sendable, Equatable {
     public var aperture: Double?
     public var shutterSpeed: Double?
     public var focalLength: Double?
+    public var latitude: Double?
+    public var longitude: Double?
 
     public init(pixelWidth: Int? = nil, pixelHeight: Int? = nil, captureDate: Date? = nil,
                 cameraMake: String? = nil, cameraModel: String? = nil, lensModel: String? = nil,
@@ -182,6 +184,8 @@ public final class ImportService: @unchecked Sendable {
                 shutterSpeed: metadata?.shutterSpeed,
                 focalLength: metadata?.focalLength)
             photo.importName = source.lastPathComponent
+            photo.latitude = metadata?.latitude
+            photo.longitude = metadata?.longitude
             if let record = try catalogue.add(photo) {
                 summary.imported.append(record)
             } else {

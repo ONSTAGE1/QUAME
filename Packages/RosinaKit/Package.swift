@@ -19,6 +19,7 @@ let package = Package(
         .library(name: "RosinaClaude", targets: ["RosinaClaude"]),
         .library(name: "RosinaAIModels", targets: ["RosinaAIModels"]),
         .library(name: "RosinaPlugins", targets: ["RosinaPlugins"]),
+        .library(name: "RosinaOutput", targets: ["RosinaOutput"]),
         .library(name: "RosinaAssistant", targets: ["RosinaAssistant"]),
         .executable(name: "rosina-mcp", targets: ["rosina-mcp"]),
     ],
@@ -72,6 +73,10 @@ let package = Package(
         // Plugins: plugin registry, Edit In (external editors), Pixieset delivery.
         .target(name: "RosinaPlugins", dependencies: ["RosinaCatalogue", "RosinaExport"]),
         .testTarget(name: "RosinaPluginsTests", dependencies: ["RosinaPlugins", "RosinaCatalogue", "RosinaExport"]),
+
+        // Output modules: print, book, slideshow and web layouts; GPS; PDF and gallery writers.
+        .target(name: "RosinaOutput", dependencies: ["RosinaCatalogue", "RosinaDevelop", "RosinaRender", "RosinaExport"]),
+        .testTarget(name: "RosinaOutputTests", dependencies: ["RosinaOutput", "RosinaCatalogue"]),
 
         .testTarget(name: "RosinaDevelopTests", dependencies: ["RosinaDevelop"]),
         .testTarget(name: "RosinaExportTests", dependencies: ["RosinaExport", "RosinaCatalogue"]),
