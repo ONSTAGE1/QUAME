@@ -354,6 +354,39 @@ struct HistoryPanel: View {
             CollapsibleSection("Navigator", edge: .leading) {
                 NavigatorView(image: develop.previewImage)
             }
+            CollapsibleSection("Snapshots", edge: .leading, accessory: {
+                Button {
+                    develop.createSnapshot(named: "")
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.textSecondary)
+                .help("Save the current settings as a snapshot")
+            }, content: {
+                if develop.snapshots.isEmpty {
+                    Text("Use + to save the current look, and click it later to return to it.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(develop.snapshots) { snapshot in
+                    Text(snapshot.name)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .contentShape(Rectangle())
+                        .onTapGesture { develop.applySnapshot(snapshot) }
+                        .contextMenu {
+                            Button("Apply") { develop.applySnapshot(snapshot) }
+                            Button("Delete Snapshot") { develop.deleteSnapshot(snapshot) }
+                        }
+                        .help("Click to return to this snapshot (it becomes a history step)")
+                }
+            })
             CollapsibleSection("History", edge: .leading) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(develop.history.steps.enumerated()).reversed(), id: \.element.id) { index, step in

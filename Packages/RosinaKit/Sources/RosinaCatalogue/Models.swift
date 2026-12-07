@@ -16,6 +16,34 @@ public enum ColorLabel: Int, CaseIterable, Sendable, Codable {
     }
 }
 
+/// Pick and reject flags. Rejecting only marks a photograph; nothing is deleted.
+public enum PhotoFlag: Int, CaseIterable, Codable, Sendable {
+    case rejected = -1, none = 0, picked = 1
+
+    public var displayName: String {
+        switch self {
+        case .rejected: return "Rejected"
+        case .none: return "Unflagged"
+        case .picked: return "Picked"
+        }
+    }
+}
+
+/// Which flags a query should return.
+public enum FlagFilter: String, CaseIterable, Codable, Sendable {
+    case any, picked, unflagged, rejected, notRejected
+
+    public var displayName: String {
+        switch self {
+        case .any: return "Any Flag"
+        case .picked: return "Picked"
+        case .unflagged: return "Unflagged"
+        case .rejected: return "Rejected"
+        case .notRejected: return "Not Rejected"
+        }
+    }
+}
+
 /// One photograph in the catalogue. The catalogue only ever stores a
 /// *reference* to the original file; the original is never modified.
 public struct PhotoRecord: Identifiable, Equatable, Sendable {
@@ -41,8 +69,18 @@ public struct PhotoRecord: Identifiable, Equatable, Sendable {
     public var rating: Int
     public var colorLabel: ColorLabel
     public var importedAt: Date
+    public var flag: PhotoFlag = .none
+    public var title: String?
+    public var caption: String?
+    /// For a virtual copy: the catalogue entry it was copied from.
+    public var masterID: Int64?
+    /// For a virtual copy: its name, e.g. "Copy 1".
+    public var copyName: String?
 
     public var originalURL: URL { URL(fileURLWithPath: originalPath) }
+    public var isVirtualCopy: Bool { masterID != nil }
+    /// The file name, with the copy's name for a virtual copy.
+    public var displayName: String { copyName.map { "\(fileName) (\($0))" } ?? fileName }
 }
 
 /// The values needed to add a photograph to the catalogue.
@@ -62,6 +100,8 @@ public struct NewPhoto: Sendable {
     public var aperture: Double?
     public var shutterSpeed: Double?
     public var focalLength: Double?
+    /// The file's name when it was imported, if it was renamed while copying.
+    public var importName: String?
 
     public init(originalPath: String, fileType: String, isRaw: Bool, fileSize: Int64 = 0,
                 fileModifiedAt: Date? = nil, pixelWidth: Int? = nil, pixelHeight: Int? = nil,
@@ -115,6 +155,13 @@ public struct PhotoFilter: Equatable, Sendable {
     public var cameraModel: String?
     /// Restricts results to photographs directly inside this folder.
     public var folderPath: String?
+    public var flag: FlagFilter = .any
+    /// Only photographs with this keyword.
+    public var keyword: String?
+    /// Only photographs in this (non-smart) collection.
+    public var collectionID: Int64?
+    /// Only these photographs (used for smart collections).
+    public var photoIDs: Set<Int64>?
 
     public init() {}
 

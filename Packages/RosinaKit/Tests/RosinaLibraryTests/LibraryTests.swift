@@ -147,3 +147,74 @@ final class ImportServiceTests: XCTestCase {
         XCTAssertEqual(try catalogue.photoCount(), 1)
     }
 }
+
+final class ImportCopyTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("rosina-copy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("card/DCIM"), withIntermediateDirectories: true)
+        try Fixture.cr3.write(to: root.appendingPathComponent("card/DCIM/IMG_0001.CR3"))
+        try Fixture.jpeg.write(to: root.appendingPathComponent("card/DCIM/IMG_0002.JPG"))
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
+
+    private struct DatedReader: MetadataReading {
+        func readMetadata(at url: URL) -> PhotoMetadata? {
+            PhotoMetadata(captureDate: Date(timeIntervalSince1970: 1_765_000_000), cameraModel: "R6m2")
+        }
+    }
+
+    func testCopyModeCopiesOrganisesRenamesAndLeavesTheCardAlone() throws {
+        let cardBefore = try Data(contentsOf: root.appendingPathComponent("card/DCIM/IMG_0001.CR3"))
+        let catalogue = try Catalogue()
+        let service = ImportService(catalogue: catalogue, metadataReader: DatedReader())
+        let destination = root.appendingPathComponent("Photos")
+        var options = ImportOptions(copyDestination: destination, organisation: .byDate,
+                                    renameTemplate: "Smith-{seq}", keywords: ["wedding, smith"])
+        let summary = service.importItems(at: [root.appendingPathComponent("card")], options: options)
+
+        XCTAssertTrue(summary.failures.isEmpty, "\(summary.failures)")
+        XCTAssertEqual(summary.imported.count, 2)
+        let day = Calendar.current.dateComponents([.year], from: Date(timeIntervalSince1970: 1_765_000_000)).year!
+        for record in summary.imported {
+            XCTAssertTrue(record.originalPath.hasPrefix(destination.path + "/\(day)/"), record.originalPath)
+            XCTAssertTrue(record.fileName.hasPrefix("Smith-000"), record.fileName)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: record.originalPath))
+            XCTAssertEqual(try catalogue.keywords(forPhotoID: record.id), ["smith", "wedding"])
+        }
+        XCTAssertEqual(Set(summary.imported.map { URL(fileURLWithPath: $0.originalPath).pathExtension }), ["CR3", "JPG"])
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("card/DCIM/IMG_0001.CR3")), cardBefore)
+
+        // Importing the card again skips suspected duplicates and writes nothing.
+        let again = service.importItems(at: [root.appendingPathComponent("card")], options: options)
+        XCTAssertEqual(again.imported.count, 0)
+        XCTAssertEqual(again.alreadyInCatalogue, 2)
+        XCTAssertTrue(again.copiedPaths.isEmpty)
+
+        // With duplicate checking off, copies get new names instead of overwriting.
+        options.skipSuspectedDuplicates = false
+        let forced = service.importItems(at: [root.appendingPathComponent("card")], options: options)
+        XCTAssertEqual(forced.imported.count, 2)
+        XCTAssertTrue(forced.copiedPaths.allSatisfy { $0.contains("-1.") }, "\(forced.copiedPaths)")
+    }
+
+    func testPlannerFoldersAndUniqueness() {
+        let source = URL(fileURLWithPath: "/card/IMG_7.CR3")
+        let utc = TimeZone(identifier: "UTC")!
+        let date = Date(timeIntervalSince1970: 1_765_000_000)
+        XCTAssertEqual(ImportPlanner.destination(for: source, destinationRoot: URL(fileURLWithPath: "/P"), organisation: .byDate,
+                                                 renameTemplate: nil, sequence: 1, captureDate: date, camera: nil,
+                                                 reserved: [], timeZone: utc, exists: { _ in false }),
+                       "/P/2025/2025-12-06/IMG_7.CR3")
+        XCTAssertEqual(ImportPlanner.destination(for: source, destinationRoot: URL(fileURLWithPath: "/P"), organisation: .byDate,
+                                                 renameTemplate: "  ", sequence: 1, captureDate: nil, camera: nil,
+                                                 reserved: [], timeZone: utc, exists: { _ in false }),
+                       "/P/Undated/IMG_7.CR3")
+        XCTAssertEqual(ImportPlanner.destination(for: source, destinationRoot: URL(fileURLWithPath: "/P"), organisation: .intoOneFolder,
+                                                 renameTemplate: "{date}-{seq}", sequence: 3, captureDate: date, camera: nil,
+                                                 reserved: ["/P/20251206-0003.CR3"], timeZone: utc, exists: { _ in false }),
+                       "/P/20251206-0003-1.CR3")
+    }
+}

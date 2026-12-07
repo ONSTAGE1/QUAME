@@ -61,6 +61,8 @@ final class DevelopViewModel: ObservableObject {
         history = EditHistory()
         settings = EditSettings()
         loadGeneration += 1
+        snapshots = []
+        if let newPhoto, let catalogue { snapshots = (try? catalogue.snapshots(photoID: newPhoto.id)) ?? [] }
         guard let newPhoto else {
             isLoading = false
             return
@@ -332,6 +334,67 @@ final class DevelopViewModel: ObservableObject {
                 mask.adjustments[descriptor.id.rawValue] = clamped
             }
         })
+    }
+
+    // MARK: Snapshots
+
+    @Published private(set) var snapshots: [Catalogue.SnapshotRecord] = []
+
+    func loadSnapshots() {
+        guard let catalogue, let photo else { snapshots = []; return }
+        snapshots = (try? catalogue.snapshots(photoID: photo.id)) ?? []
+    }
+
+    /// Saves the current settings under a name, to come back to later.
+    func createSnapshot(named name: String) {
+        guard let catalogue, let photo, let data = try? JSONEncoder().encode(settings) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let label = trimmed.isEmpty ? Self.snapshotFormatter.string(from: Date()) : trimmed
+        try? catalogue.addSnapshot(photoID: photo.id, name: label, settings: data)
+        loadSnapshots()
+    }
+
+    func applySnapshot(_ snapshot: Catalogue.SnapshotRecord) {
+        guard let restored = try? JSONDecoder().decode(EditSettings.self, from: snapshot.settings) else { return }
+        update("Snapshot: \(snapshot.name)") { $0 = restored }
+    }
+
+    func deleteSnapshot(_ snapshot: Catalogue.SnapshotRecord) {
+        try? catalogue?.deleteSnapshot(id: snapshot.id)
+        loadSnapshots()
+    }
+
+    private static let snapshotFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    // MARK: Copy, paste and sync settings
+
+    @Published private(set) var copiedSettings: EditSettings?
+    @Published private(set) var copiedGroups: Set<SettingsGroup> = SettingsGroup.defaultSelection
+
+    func copySettings(groups: Set<SettingsGroup>) {
+        copiedSettings = settings
+        copiedGroups = groups
+    }
+
+    /// Pastes the copied groups onto photographs, one undoable step each.
+    @discardableResult
+    func pasteSettings(to photos: [PhotoRecord]) -> Int {
+        guard let copied = copiedSettings else { return 0 }
+        let groups = copiedGroups
+        return applyToPhotos(photos, label: "Paste Settings") { $0 = $0.applying(groups, from: copied) }
+    }
+
+    /// Applies the chosen groups of the current photograph's settings to other photographs.
+    @discardableResult
+    func syncSettings(groups: Set<SettingsGroup>, to photos: [PhotoRecord]) -> Int {
+        let source = settings
+        let others = photos.filter { $0.id != photo?.id }
+        return applyToPhotos(others, label: "Sync Settings") { $0 = $0.applying(groups, from: source) }
     }
 
     // MARK: Small renders

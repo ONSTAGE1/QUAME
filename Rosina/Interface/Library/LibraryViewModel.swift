@@ -7,7 +7,16 @@ import RosinaLibrary
 /// through here so the interface always reflects what is stored.
 @MainActor
 final class LibraryViewModel: ObservableObject {
-    enum ViewMode { case grid, loupe }
+    enum ViewMode { case grid, loupe, compare, survey }
+
+    /// What the Library is showing.
+    enum Source: Equatable {
+        case all
+        case folder(String)
+        case collection(Int64)
+        case smartCollection(Int64)
+        case keyword(String)
+    }
 
     struct ImportStatus {
         var completed: Int
@@ -18,6 +27,12 @@ final class LibraryViewModel: ObservableObject {
     @Published private(set) var photos: [PhotoRecord] = []
     @Published private(set) var folders: [FolderSummary] = []
     @Published private(set) var cameraModels: [String] = []
+    @Published private(set) var collections: [Catalogue.CollectionRecord] = []
+    @Published private(set) var keywordCounts: [(name: String, count: Int)] = []
+    @Published private(set) var source: Source = .all
+    /// Shows the import sheet (sources, copy options, keywords).
+    @Published var showImportSheet = false
+    @Published var pendingImportSources: [URL] = []
     @Published private(set) var totalCount = 0
 
     @Published var filter = PhotoFilter() {
@@ -78,7 +93,13 @@ final class LibraryViewModel: ObservableObject {
     func reload() {
         guard let catalogue else { return }
         do {
-            photos = try catalogue.photos(matching: filter, sortedBy: sortOrder)
+            var effective = filter
+            if case .smartCollection(let id) = source {
+                effective.photoIDs = smartCollectionMembers(id)
+            }
+            photos = try catalogue.photos(matching: effective, sortedBy: sortOrder)
+            collections = try catalogue.collections()
+            keywordCounts = try catalogue.keywordCounts()
             folders = try catalogue.folders()
             cameraModels = try catalogue.cameraModels()
             totalCount = try catalogue.photoCount()
@@ -96,7 +117,142 @@ final class LibraryViewModel: ObservableObject {
         if photos.isEmpty { viewMode = .grid }
     }
 
+    /// Shows a folder, collection, smart collection or keyword, keeping the
+    /// rating, flag and text filters as they are.
+    func show(_ newSource: Source) {
+        source = newSource
+        var next = filter
+        next.folderPath = nil
+        next.collectionID = nil
+        next.keyword = nil
+        switch newSource {
+        case .all, .smartCollection: break
+        case .folder(let path): next.folderPath = path
+        case .collection(let id): next.collectionID = id
+        case .keyword(let name): next.keyword = name
+        }
+        if next == filter { reload() } else { filter = next }
+    }
+
+    private func smartCollectionMembers(_ id: Int64) -> Set<Int64> {
+        guard let catalogue, let record = collections.first(where: { $0.id == id }) ?? (try? catalogue.collections())?.first(where: { $0.id == id }),
+              let data = record.smartRules, let smart = SmartCollection.decode(data) else { return [] }
+        let all = (try? catalogue.photos()) ?? []
+        let keywords = (try? catalogue.keywordsByPhoto()) ?? [:]
+        let edited = (try? catalogue.editedPhotoIDs()) ?? []
+        let now = Date()
+        return Set(all.filter { smart.matches($0, keywords: keywords[$0.id] ?? [], edited: edited.contains($0.id), now: now) }.map(\.id))
+    }
+
+    /// Number of photographs a smart collection currently holds.
+    func smartCollectionCount(_ id: Int64) -> Int { smartCollectionMembers(id).count }
+
+    // MARK: Flags, titles, keywords, virtual copies
+
+    func setFlag(_ flag: PhotoFlag) {
+        setFlag(flag, forPhotoIDs: targetIDs)
+    }
+
+    func setFlag(_ flag: PhotoFlag, forPhotoIDs ids: [Int64]) {
+        guard let catalogue, !ids.isEmpty else { return }
+        do {
+            try catalogue.setFlag(flag, forPhotoIDs: ids)
+            refreshRecords(ids)
+        } catch {
+            notice = "Could not save the flag: \(error)"
+        }
+    }
+
+    func setTitle(_ title: String, caption: String, for photo: PhotoRecord) {
+        guard let catalogue else { return }
+        try? catalogue.setTitle(title, caption: caption, forPhotoID: photo.id)
+        refreshRecords([photo.id])
+    }
+
+    func keywords(for photo: PhotoRecord) -> [String] {
+        (try? catalogue?.keywords(forPhotoID: photo.id)) ?? []
+    }
+
+    /// Adds comma-separated keywords to the selection.
+    func addKeywords(_ text: String) {
+        guard let catalogue, !targetIDs.isEmpty else { return }
+        try? catalogue.addKeywords([text], toPhotoIDs: targetIDs)
+        keywordCounts = (try? catalogue.keywordCounts()) ?? keywordCounts
+        objectWillChange.send()
+    }
+
+    func removeKeyword(_ name: String) {
+        guard let catalogue, !targetIDs.isEmpty else { return }
+        try? catalogue.removeKeyword(name, fromPhotoIDs: targetIDs)
+        reload()
+    }
+
+    /// Makes a virtual copy of the focused photograph and selects it.
+    func createVirtualCopy() {
+        guard let catalogue, let focused = focusedPhoto else { return }
+        do {
+            if let copy = try catalogue.createVirtualCopy(of: focused.id) {
+                reload()
+                if photos.contains(where: { $0.id == copy.id }) { select(copy) }
+                notice = "Made a virtual copy of \(focused.fileName). No file was copied."
+            }
+        } catch {
+            notice = "Could not make a virtual copy: \(error)"
+        }
+    }
+
+    // MARK: Collections
+
+    @discardableResult
+    func createCollection(named name: String, addingSelection: Bool) -> Int64? {
+        guard let catalogue else { return nil }
+        do {
+            let id = try catalogue.createCollection(name: name)
+            if addingSelection { try catalogue.addToCollection(id: id, photoIDs: targetIDs) }
+            reload()
+            return id
+        } catch {
+            notice = "Could not create the collection: \(error)"
+            return nil
+        }
+    }
+
+    func saveSmartCollection(id: Int64?, name: String, rules: SmartCollection) {
+        guard let catalogue else { return }
+        do {
+            if let id {
+                try catalogue.updateCollection(id: id, name: name, smartRules: rules.data)
+            } else {
+                let newID = try catalogue.createCollection(name: name, smartRules: rules.data)
+                source = .smartCollection(newID)
+            }
+            reload()
+        } catch {
+            notice = "Could not save the smart collection: \(error)"
+        }
+    }
+
+    func deleteCollection(_ id: Int64) {
+        guard let catalogue else { return }
+        try? catalogue.deleteCollection(id: id)
+        if source == .collection(id) || source == .smartCollection(id) { show(.all) } else { reload() }
+    }
+
+    func addSelection(toCollection id: Int64) {
+        guard let catalogue, !targetIDs.isEmpty else { return }
+        try? catalogue.addToCollection(id: id, photoIDs: targetIDs)
+        reload()
+        notice = "Added \(targetIDs.count) photograph\(targetIDs.count == 1 ? "" : "s") to the collection."
+    }
+
+    func removeSelectionFromCurrentCollection() {
+        guard let catalogue, case .collection(let id) = source, !targetIDs.isEmpty else { return }
+        try? catalogue.removeFromCollection(id: id, photoIDs: targetIDs)
+        reload()
+    }
+
     func clearFilters() {
+        source = .all
         filter = PhotoFilter()
     }
 
@@ -202,11 +358,12 @@ final class LibraryViewModel: ObservableObject {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         if panel.runModal() == .OK {
-            importItems(panel.urls)
+            pendingImportSources = panel.urls
+            showImportSheet = true
         }
     }
 
-    func importItems(_ urls: [URL]) {
+    func importItems(_ urls: [URL], options: ImportOptions = ImportOptions()) {
         guard let importService, importStatus == nil, !urls.isEmpty else { return }
         let flag = CancellationFlag()
         importCancellation = flag
@@ -214,7 +371,7 @@ final class LibraryViewModel: ObservableObject {
 
         Task.detached(priority: .userInitiated) { [weak self] in
             let summary = importService.importItems(
-                at: urls,
+                at: urls, options: options,
                 progress: { progress in
                     // Keep the interface responsive: report every few files.
                     guard progress.completed % 4 == 0 || progress.completed == progress.total else { return }
@@ -320,7 +477,7 @@ final class LibraryViewModel: ObservableObject {
             if viewMode == .grid { openLoupe() } else { viewMode = .grid }
             return true
         case 53:                                                       // escape
-            if viewMode == .loupe { viewMode = .grid; return true }
+            if viewMode != .grid { viewMode = .grid; return true }
             return false
         default: break
         }
@@ -334,6 +491,11 @@ final class LibraryViewModel: ObservableObject {
         case "9": setColorLabel(.blue); return true
         case "g": viewMode = .grid; return true
         case "e": openLoupe(); return true
+        case "c": viewMode = selection.count >= 2 ? .compare : viewMode; return true
+        case "n": if selection.count >= 2 { viewMode = .survey }; return true
+        case "p": setFlag(.picked); return true
+        case "x": setFlag(.rejected); return true
+        case "u": setFlag(.none); return true
         default: return false
         }
     }

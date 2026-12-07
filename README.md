@@ -120,7 +120,10 @@ the catalogue entry and its cached thumbnail, never the file.
 | \\ | Before / after (Develop) |
 | R | Crop tool (Develop); Return closes it |
 | ← → | Previous / next photograph (Develop) |
-| P / X / U | Select / reject / use recommendation (Culling) |
+| P / X / U | Pick / reject / unflag (Library); select / reject / use recommendation (Culling) |
+| C / N | Compare / survey selected photographs (Library) |
+| ⌘' | Create virtual copy |
+| ⇧⌘C / ⇧⌘V / ⇧⌘S | Copy / paste / sync settings |
 | ⌘Z / ⇧⌘Z | Also undo / redo in Portrait, Hair, Fabric, Magic Studio, Presets |
 | ⌃⌘F | Full screen |
 
@@ -157,6 +160,21 @@ Packages/RosinaKit/         Non-UI modules (Swift package)
 Documentation/             Phase reports
 Scripts/                   Helper scripts
 ```
+
+## Organising (Library)
+
+| Feature | How |
+| --- | --- |
+| Pick / reject flags | P, X, U; flag buttons under the grid; filter by flag. Rejecting only marks a photograph |
+| Keywords | Right panel › Keywording (comma-separated, applies to the selection); Keyword List filters by keyword; keywords are searchable |
+| Title & caption | Right panel › Title & Caption; searchable |
+| Collections | Left panel › Collections › + ; right-click a photograph › Add to Collection. Photographs are never moved |
+| Smart collections | Left panel › Collections › + › New Smart Collection: rules on rating, flag, label, keyword, file name, folder, camera, lens, title, RAW, edited, capture date; match all or any |
+| Virtual copies | ⌘' or right-click › Create Virtual Copy: a second catalogue entry with its own edit; no file is copied |
+| Compare / survey | C compares two selected photographs; N surveys all selected |
+| Import | Add in place, or copy from a card into a folder organised by date, optionally renamed, with keywords; suspected duplicates skipped |
+| Copy / paste / sync settings | ⇧⌘C choose parts to copy, ⇧⌘V paste onto the selection, ⇧⌘S sync from the focused photograph |
+| Snapshots | Develop › left panel › Snapshots › + ; click one to return to it |
 
 ## Plugins
 

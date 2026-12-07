@@ -6,7 +6,7 @@ import Foundation
 /// The catalogue never opens original photographs for writing. Removing a
 /// photograph from the catalogue removes only its catalogue row.
 public final class Catalogue: @unchecked Sendable {
-    public static let currentSchemaVersion = 5
+    public static let currentSchemaVersion = 6
 
     public let url: URL?
     private let database: Database
@@ -29,103 +29,55 @@ public final class Catalogue: @unchecked Sendable {
 
     // MARK: Schema
 
-    private func configureAndMigrate() throws {
-        try database.executeScript("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
-        let version = try database.query("PRAGMA user_version").first?["user_version"].int64 ?? 0
-        if version < 1 {
-            try database.transaction {
-                try database.executeScript("""
-                CREATE TABLE photos (
-                    id               INTEGER PRIMARY KEY AUTOINCREMENT,
-                    original_path    TEXT NOT NULL UNIQUE,
-                    file_name        TEXT NOT NULL,
-                    folder_path      TEXT NOT NULL,
-                    file_type        TEXT NOT NULL,
-                    is_raw           INTEGER NOT NULL DEFAULT 0,
-                    file_size        INTEGER NOT NULL DEFAULT 0,
-                    file_modified_at REAL,
-                    pixel_width      INTEGER,
-                    pixel_height     INTEGER,
-                    capture_date     REAL,
-                    camera_make      TEXT,
-                    camera_model     TEXT,
-                    lens_model       TEXT,
-                    iso              INTEGER,
-                    aperture         REAL,
-                    shutter_speed    REAL,
-                    focal_length     REAL,
-                    rating           INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5),
-                    color_label      INTEGER NOT NULL DEFAULT 0,
-                    imported_at      REAL NOT NULL
-                );
-                CREATE INDEX photos_folder ON photos(folder_path);
-                CREATE INDEX photos_capture ON photos(capture_date);
-                CREATE INDEX photos_rating ON photos(rating);
-                CREATE INDEX photos_camera ON photos(camera_model);
-                PRAGMA user_version = 1;
-                """)
-            }
-        }
-        if version < 2 {
-            try migrateToVersion2()
-        }
-        if version < 3 {
-            // Phase 3: culling. The analysis is a JSON document owned by the
-            // Culling module; user_category is the photographer's own decision.
-            try database.transaction {
-                try database.executeScript("""
-                CREATE TABLE culling (
-                    photo_id      INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
-                    analysis      BLOB,
-                    user_category TEXT,
-                    analysed_at   REAL
-                );
-                PRAGMA user_version = 3;
-                """)
-            }
-        }
-        if version < 4 {
-            // Phase 7: actions requested by an external Claude client through
-            // the MCP server wait here until the user approves them in Rosina.
-            try database.transaction {
-                try database.executeScript("""
-                CREATE TABLE assistant_requests (
-                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                    created_at  REAL NOT NULL,
-                    tool        TEXT NOT NULL,
-                    input       TEXT NOT NULL,
-                    description TEXT NOT NULL,
-                    status      TEXT NOT NULL DEFAULT 'pending',
-                    result      TEXT
-                );
-                PRAGMA user_version = 4;
-                """)
-            }
-        }
-        if version < 5 {
-            // Delivery services (Pixieset): which photographs belong to each
-            // delivery collection, and when each was last delivered.
-            try database.transaction {
-                try database.executeScript("""
-                CREATE TABLE delivery_members (
-                    collection_id TEXT NOT NULL,
-                    photo_id      INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
-                    added_at      REAL NOT NULL,
-                    delivered_at  REAL,
-                    exported_path TEXT,
-                    PRIMARY KEY (collection_id, photo_id)
-                );
-                PRAGMA user_version = 5;
-                """)
-            }
-        }
+    /// One step of the schema history. Steps run in order and each ends by
+    /// setting `user_version`; a catalogue at version N runs steps N+1 onwards.
+    struct Migration {
+        let version: Int
+        let sql: String
+        /// Steps that rebuild a table referenced by other tables must run with
+        /// foreign keys off, so dropping the old table does not cascade.
+        var rebuildsTables = false
     }
 
-    private func migrateToVersion2() throws {
-        // Phase 2: non-destructive edits. One row per edited photograph;
-        // settings and history are JSON documents owned by the Develop module.
-        try database.transaction {
-            try database.executeScript("""
+    static let photoColumns = """
+        id, original_path, file_name, folder_path, file_type, is_raw, file_size, file_modified_at,
+        pixel_width, pixel_height, capture_date, camera_make, camera_model, lens_model, iso, aperture,
+        shutter_speed, focal_length, rating, color_label, imported_at
+        """
+
+    static let migrations: [Migration] = [
+        Migration(version: 1, sql: """
+            CREATE TABLE photos (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                original_path    TEXT NOT NULL UNIQUE,
+                file_name        TEXT NOT NULL,
+                folder_path      TEXT NOT NULL,
+                file_type        TEXT NOT NULL,
+                is_raw           INTEGER NOT NULL DEFAULT 0,
+                file_size        INTEGER NOT NULL DEFAULT 0,
+                file_modified_at REAL,
+                pixel_width      INTEGER,
+                pixel_height     INTEGER,
+                capture_date     REAL,
+                camera_make      TEXT,
+                camera_model     TEXT,
+                lens_model       TEXT,
+                iso              INTEGER,
+                aperture         REAL,
+                shutter_speed    REAL,
+                focal_length     REAL,
+                rating           INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5),
+                color_label      INTEGER NOT NULL DEFAULT 0,
+                imported_at      REAL NOT NULL
+            );
+            CREATE INDEX photos_folder ON photos(folder_path);
+            CREATE INDEX photos_capture ON photos(capture_date);
+            CREATE INDEX photos_rating ON photos(rating);
+            CREATE INDEX photos_camera ON photos(camera_model);
+            PRAGMA user_version = 1;
+            """),
+        // Non-destructive edits: settings and history are JSON documents owned by Develop.
+        Migration(version: 2, sql: """
             CREATE TABLE edits (
                 photo_id   INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
                 settings   BLOB NOT NULL,
@@ -133,7 +85,139 @@ public final class Catalogue: @unchecked Sendable {
                 updated_at REAL NOT NULL
             );
             PRAGMA user_version = 2;
-            """)
+            """),
+        // Culling: the analysis (owned by Culling) and the photographer's own decision.
+        Migration(version: 3, sql: """
+            CREATE TABLE culling (
+                photo_id      INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+                analysis      BLOB,
+                user_category TEXT,
+                analysed_at   REAL
+            );
+            PRAGMA user_version = 3;
+            """),
+        // Actions an external Claude client asked for, waiting for approval in Rosina.
+        Migration(version: 4, sql: """
+            CREATE TABLE assistant_requests (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at  REAL NOT NULL,
+                tool        TEXT NOT NULL,
+                input       TEXT NOT NULL,
+                description TEXT NOT NULL,
+                status      TEXT NOT NULL DEFAULT 'pending',
+                result      TEXT
+            );
+            PRAGMA user_version = 4;
+            """),
+        // Delivery services (Pixieset).
+        Migration(version: 5, sql: """
+            CREATE TABLE delivery_members (
+                collection_id TEXT NOT NULL,
+                photo_id      INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+                added_at      REAL NOT NULL,
+                delivered_at  REAL,
+                exported_path TEXT,
+                PRIMARY KEY (collection_id, photo_id)
+            );
+            PRAGMA user_version = 5;
+            """),
+        // Organising: flags, titles, virtual copies (a second catalogue entry for
+        // the same file, so the file path is unique only among masters),
+        // keywords, collections and snapshots.
+        Migration(version: 6, sql: """
+            CREATE TABLE photos_v6 (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                original_path    TEXT NOT NULL,
+                file_name        TEXT NOT NULL,
+                folder_path      TEXT NOT NULL,
+                file_type        TEXT NOT NULL,
+                is_raw           INTEGER NOT NULL DEFAULT 0,
+                file_size        INTEGER NOT NULL DEFAULT 0,
+                file_modified_at REAL,
+                pixel_width      INTEGER,
+                pixel_height     INTEGER,
+                capture_date     REAL,
+                camera_make      TEXT,
+                camera_model     TEXT,
+                lens_model       TEXT,
+                iso              INTEGER,
+                aperture         REAL,
+                shutter_speed    REAL,
+                focal_length     REAL,
+                rating           INTEGER NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 5),
+                color_label      INTEGER NOT NULL DEFAULT 0,
+                imported_at      REAL NOT NULL,
+                flag             INTEGER NOT NULL DEFAULT 0 CHECK (flag BETWEEN -1 AND 1),
+                title            TEXT,
+                caption          TEXT,
+                master_id        INTEGER REFERENCES photos(id) ON DELETE CASCADE,
+                copy_name        TEXT,
+                import_name      TEXT
+            );
+            INSERT INTO photos_v6 (\(photoColumns)) SELECT \(photoColumns) FROM photos;
+            DROP TABLE photos;
+            ALTER TABLE photos_v6 RENAME TO photos;
+            CREATE UNIQUE INDEX photos_original ON photos(original_path) WHERE master_id IS NULL;
+            CREATE INDEX photos_master ON photos(master_id);
+            CREATE INDEX photos_folder ON photos(folder_path);
+            CREATE INDEX photos_capture ON photos(capture_date);
+            CREATE INDEX photos_rating ON photos(rating);
+            CREATE INDEX photos_camera ON photos(camera_model);
+            CREATE TABLE keywords (
+                id   INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            );
+            CREATE TABLE photo_keywords (
+                photo_id   INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+                keyword_id INTEGER NOT NULL REFERENCES keywords(id) ON DELETE CASCADE,
+                PRIMARY KEY (photo_id, keyword_id)
+            );
+            CREATE TABLE collections (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                name        TEXT NOT NULL,
+                smart_rules BLOB,
+                created_at  REAL NOT NULL
+            );
+            CREATE TABLE collection_photos (
+                collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+                photo_id      INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+                added_at      REAL NOT NULL,
+                PRIMARY KEY (collection_id, photo_id)
+            );
+            CREATE TABLE snapshots (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                photo_id   INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+                name       TEXT NOT NULL,
+                settings   BLOB NOT NULL,
+                created_at REAL NOT NULL
+            );
+            PRAGMA user_version = 6;
+            """, rebuildsTables: true),
+    ]
+
+    private func configureAndMigrate() throws {
+        try database.executeScript("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+        try Self.migrate(database)
+    }
+
+    /// Brings a database up to the current schema, one step at a time.
+    static func migrate(_ database: Database, upTo target: Int = currentSchemaVersion) throws {
+        let version = Int(try database.query("PRAGMA user_version").first?["user_version"].int64 ?? 0)
+        for step in migrations where step.version > version && step.version <= target {
+            if step.rebuildsTables { try database.executeScript("PRAGMA foreign_keys = OFF;") }
+            do {
+                try database.transaction { try database.executeScript(step.sql) }
+            } catch {
+                if step.rebuildsTables { try? database.executeScript("PRAGMA foreign_keys = ON;") }
+                throw error
+            }
+            if step.rebuildsTables {
+                try database.executeScript("PRAGMA foreign_keys = ON;")
+                // Every reference must still point at an existing row.
+                guard try database.query("PRAGMA foreign_key_check").isEmpty else {
+                    throw DatabaseError(code: 19, message: "Catalogue upgrade to version \(step.version) left broken references")
+                }
+            }
         }
     }
 
@@ -153,8 +237,8 @@ public final class Catalogue: @unchecked Sendable {
                 INSERT OR IGNORE INTO photos
                 (original_path, file_name, folder_path, file_type, is_raw, file_size, file_modified_at,
                  pixel_width, pixel_height, capture_date, camera_make, camera_model, lens_model,
-                 iso, aperture, shutter_speed, focal_length, imported_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 iso, aperture, shutter_speed, focal_length, imported_at, import_name)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, [
                     .text(photo.originalPath),
                     .text(url.lastPathComponent),
@@ -174,14 +258,22 @@ public final class Catalogue: @unchecked Sendable {
                     Self.value(photo.shutterSpeed),
                     Self.value(photo.focalLength),
                     .real(importedAt.timeIntervalSince1970),
+                    Self.value(photo.importName),
                 ])
             guard changed == 1 else { return nil }
             return try self.photo(id: database.lastInsertRowID)
         }
     }
 
+    /// A photograph with this file name (now, or when it was imported) and size is already catalogued.
+    public func hasPhoto(fileName: String, fileSize: Int64) throws -> Bool {
+        try !database.query("""
+            SELECT 1 FROM photos WHERE (file_name = ? OR import_name = ?) AND file_size = ? AND master_id IS NULL LIMIT 1
+            """, [.text(fileName), .text(fileName), .integer(fileSize)]).isEmpty
+    }
+
     public func contains(originalPath: String) throws -> Bool {
-        try !database.query("SELECT 1 FROM photos WHERE original_path = ? LIMIT 1",
+        try !database.query("SELECT 1 FROM photos WHERE original_path = ? AND master_id IS NULL LIMIT 1",
                             [.text(originalPath)]).isEmpty
     }
 
@@ -192,6 +284,215 @@ public final class Catalogue: @unchecked Sendable {
                 try database.execute("DELETE FROM photos WHERE id = ?", [.integer(id)])
             }
         }
+    }
+
+    // MARK: Flags, titles and captions
+
+    public func setFlag(_ flag: PhotoFlag, forPhotoIDs ids: [Int64]) throws {
+        try database.transaction {
+            for id in ids {
+                try database.execute("UPDATE photos SET flag = ? WHERE id = ?", [.integer(Int64(flag.rawValue)), .integer(id)])
+            }
+        }
+    }
+
+    public func setTitle(_ title: String?, caption: String?, forPhotoID id: Int64) throws {
+        func clean(_ text: String?) -> SQLValue {
+            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return .null }
+            return .text(text)
+        }
+        try database.execute("UPDATE photos SET title = ?, caption = ? WHERE id = ?",
+                             [clean(title), clean(caption), .integer(id)])
+    }
+
+    // MARK: Virtual copies
+
+    /// Makes a second catalogue entry for the same file, with its own rating,
+    /// flag, keywords and edits (starting from the source's current edit).
+    /// No file is copied.
+    @discardableResult
+    public func createVirtualCopy(of id: Int64, at date: Date = Date()) throws -> PhotoRecord? {
+        guard let source = try photo(id: id) else { return nil }
+        let master = source.masterID ?? source.id
+        return try database.transaction {
+            let existing = Int(try database.query("SELECT COUNT(*) AS n FROM photos WHERE master_id = ?",
+                                                  [.integer(master)]).first?["n"].int64 ?? 0)
+            let columns = "original_path, file_name, folder_path, file_type, is_raw, file_size, file_modified_at, pixel_width, pixel_height, capture_date, camera_make, camera_model, lens_model, iso, aperture, shutter_speed, focal_length, rating, color_label, flag, title, caption"
+            try database.execute("""
+                INSERT INTO photos (\(columns), imported_at, master_id, copy_name)
+                SELECT \(columns), ?, ?, ? FROM photos WHERE id = ?
+                """, [.real(date.timeIntervalSince1970), .integer(master), .text("Copy \(existing + 1)"), .integer(id)])
+            let copyID = database.lastInsertRowID
+            try database.execute("""
+                INSERT INTO edits (photo_id, settings, history, updated_at)
+                SELECT ?, settings, NULL, ? FROM edits WHERE photo_id = ?
+                """, [.integer(copyID), .real(date.timeIntervalSince1970), .integer(id)])
+            try database.execute("INSERT INTO photo_keywords (photo_id, keyword_id) SELECT ?, keyword_id FROM photo_keywords WHERE photo_id = ?",
+                                 [.integer(copyID), .integer(id)])
+            return try photo(id: copyID)
+        }
+    }
+
+    // MARK: Keywords
+
+    /// Adds keywords to photographs, creating keywords that do not exist yet.
+    public func addKeywords(_ names: [String], toPhotoIDs ids: [Int64]) throws {
+        let cleaned = Self.cleanKeywords(names)
+        guard !cleaned.isEmpty, !ids.isEmpty else { return }
+        try database.transaction {
+            for name in cleaned {
+                try database.execute("INSERT OR IGNORE INTO keywords (name) VALUES (?)", [.text(name)])
+                guard let keywordID = try database.query("SELECT id FROM keywords WHERE name = ? COLLATE NOCASE",
+                                                         [.text(name)]).first?["id"].int64 else { continue }
+                for id in ids {
+                    try database.execute("INSERT OR IGNORE INTO photo_keywords (photo_id, keyword_id) VALUES (?,?)",
+                                         [.integer(id), .integer(keywordID)])
+                }
+            }
+        }
+    }
+
+    public func removeKeyword(_ name: String, fromPhotoIDs ids: [Int64]) throws {
+        try database.transaction {
+            for id in ids {
+                try database.execute("""
+                    DELETE FROM photo_keywords WHERE photo_id = ?
+                    AND keyword_id IN (SELECT id FROM keywords WHERE name = ? COLLATE NOCASE)
+                    """, [.integer(id), .text(name)])
+            }
+            try database.execute("DELETE FROM keywords WHERE id NOT IN (SELECT keyword_id FROM photo_keywords)")
+        }
+    }
+
+    public func keywords(forPhotoID id: Int64) throws -> [String] {
+        try database.query("""
+            SELECT k.name FROM keywords k JOIN photo_keywords pk ON pk.keyword_id = k.id
+            WHERE pk.photo_id = ? ORDER BY k.name COLLATE NOCASE
+            """, [.integer(id)]).compactMap { $0["name"].string }
+    }
+
+    /// Every keyword with the number of photographs that have it.
+    public func keywordCounts() throws -> [(name: String, count: Int)] {
+        try database.query("""
+            SELECT k.name, COUNT(pk.photo_id) AS n FROM keywords k
+            LEFT JOIN photo_keywords pk ON pk.keyword_id = k.id
+            GROUP BY k.id ORDER BY k.name COLLATE NOCASE
+            """).compactMap { row in row["name"].string.map { ($0, Int(row["n"].int64 ?? 0)) } }
+    }
+
+    /// Keywords of every photograph, for smart collections.
+    public func keywordsByPhoto() throws -> [Int64: Set<String>] {
+        var result: [Int64: Set<String>] = [:]
+        for row in try database.query("SELECT pk.photo_id, k.name FROM photo_keywords pk JOIN keywords k ON k.id = pk.keyword_id") {
+            if let id = row["photo_id"].int64, let name = row["name"].string { result[id, default: []].insert(name) }
+        }
+        return result
+    }
+
+    /// Splits "a, b; c" style input, trims, drops empties and duplicates (ignoring case).
+    public static func cleanKeywords(_ names: [String]) -> [String] {
+        var seen = Set<String>(), result: [String] = []
+        for part in names.flatMap({ $0.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "\n" }) }) {
+            let name = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, seen.insert(name.lowercased()).inserted { result.append(String(name.prefix(100))) }
+        }
+        return result
+    }
+
+    // MARK: Collections
+
+    public struct CollectionRecord: Identifiable, Equatable, Sendable {
+        public var id: Int64
+        public var name: String
+        /// Rules for a smart collection (JSON owned by `SmartCollection`), or `nil`.
+        public var smartRules: Data?
+        public var photoCount: Int
+        public var isSmart: Bool { smartRules != nil }
+    }
+
+    @discardableResult
+    public func createCollection(name: String, smartRules: Data? = nil, at date: Date = Date()) throws -> Int64 {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try database.transaction {
+            try database.execute("INSERT INTO collections (name, smart_rules, created_at) VALUES (?,?,?)",
+                                 [.text(trimmed.isEmpty ? "Untitled Collection" : trimmed),
+                                  smartRules.map(SQLValue.blob) ?? .null, .real(date.timeIntervalSince1970)])
+            return database.lastInsertRowID
+        }
+    }
+
+    public func updateCollection(id: Int64, name: String, smartRules: Data?) throws {
+        try database.execute("UPDATE collections SET name = ?, smart_rules = ? WHERE id = ?",
+                             [.text(name), smartRules.map(SQLValue.blob) ?? .null, .integer(id)])
+    }
+
+    /// Deletes a collection. Its photographs stay in the catalogue.
+    public func deleteCollection(id: Int64) throws {
+        try database.execute("DELETE FROM collections WHERE id = ?", [.integer(id)])
+    }
+
+    /// Collections with the number of photographs in each (0 for smart collections,
+    /// whose contents are worked out from their rules).
+    public func collections() throws -> [CollectionRecord] {
+        try database.query("""
+            SELECT c.id, c.name, c.smart_rules, COUNT(cp.photo_id) AS n FROM collections c
+            LEFT JOIN collection_photos cp ON cp.collection_id = c.id
+            GROUP BY c.id ORDER BY c.name COLLATE NOCASE
+            """).map { row in
+            var rules: Data?
+            if case .blob(let data) = row["smart_rules"] { rules = data }
+            return CollectionRecord(id: row["id"].int64 ?? 0, name: row["name"].string ?? "", smartRules: rules,
+                                    photoCount: Int(row["n"].int64 ?? 0))
+        }
+    }
+
+    public func addToCollection(id: Int64, photoIDs: [Int64], at date: Date = Date()) throws {
+        try database.transaction {
+            for photo in photoIDs {
+                try database.execute("INSERT OR IGNORE INTO collection_photos (collection_id, photo_id, added_at) VALUES (?,?,?)",
+                                     [.integer(id), .integer(photo), .real(date.timeIntervalSince1970)])
+            }
+        }
+    }
+
+    public func removeFromCollection(id: Int64, photoIDs: [Int64]) throws {
+        try database.transaction {
+            for photo in photoIDs {
+                try database.execute("DELETE FROM collection_photos WHERE collection_id = ? AND photo_id = ?",
+                                     [.integer(id), .integer(photo)])
+            }
+        }
+    }
+
+    // MARK: Snapshots
+
+    public struct SnapshotRecord: Identifiable, Equatable, Sendable {
+        public var id: Int64
+        public var name: String
+        public var settings: Data
+        public var createdAt: Date
+    }
+
+    @discardableResult
+    public func addSnapshot(photoID: Int64, name: String, settings: Data, at date: Date = Date()) throws -> Int64 {
+        try database.transaction {
+            try database.execute("INSERT INTO snapshots (photo_id, name, settings, created_at) VALUES (?,?,?,?)",
+                                 [.integer(photoID), .text(name), .blob(settings), .real(date.timeIntervalSince1970)])
+            return database.lastInsertRowID
+        }
+    }
+
+    public func snapshots(photoID: Int64) throws -> [SnapshotRecord] {
+        try database.query("SELECT * FROM snapshots WHERE photo_id = ? ORDER BY created_at, id", [.integer(photoID)])
+            .compactMap { row in
+                guard case .blob(let data) = row["settings"] else { return nil }
+                return SnapshotRecord(id: row["id"].int64 ?? 0, name: row["name"].string ?? "", settings: data,
+                                      createdAt: Self.date(row["created_at"]) ?? Date(timeIntervalSince1970: 0))
+            }
+    }
+
+    public func deleteSnapshot(id: Int64) throws {
+        try database.execute("DELETE FROM snapshots WHERE id = ?", [.integer(id)])
     }
 
     // MARK: Ratings and labels
@@ -242,9 +543,12 @@ public final class Catalogue: @unchecked Sendable {
                 clauses.append("""
                     (file_name LIKE ? ESCAPE '\\' OR folder_path LIKE ? ESCAPE '\\'
                      OR IFNULL(camera_model,'') LIKE ? ESCAPE '\\' OR IFNULL(camera_make,'') LIKE ? ESCAPE '\\'
-                     OR IFNULL(lens_model,'') LIKE ? ESCAPE '\\')
+                     OR IFNULL(lens_model,'') LIKE ? ESCAPE '\\' OR IFNULL(title,'') LIKE ? ESCAPE '\\'
+                     OR IFNULL(caption,'') LIKE ? ESCAPE '\\'
+                     OR EXISTS (SELECT 1 FROM photo_keywords pk JOIN keywords k ON k.id = pk.keyword_id
+                                WHERE pk.photo_id = photos.id AND k.name LIKE ? ESCAPE '\\'))
                     """)
-                parameters.append(contentsOf: Array(repeating: pattern, count: 5))
+                parameters.append(contentsOf: Array(repeating: pattern, count: 8))
             }
         }
         if filter.minimumRating > 0 {
@@ -267,6 +571,29 @@ public final class Catalogue: @unchecked Sendable {
         if let folder = filter.folderPath {
             clauses.append("folder_path = ?")
             parameters.append(.text(folder))
+        }
+        switch filter.flag {
+        case .any: break
+        case .picked: clauses.append("flag = 1")
+        case .unflagged: clauses.append("flag = 0")
+        case .rejected: clauses.append("flag = -1")
+        case .notRejected: clauses.append("flag <> -1")
+        }
+        if let keyword = filter.keyword {
+            clauses.append("""
+                id IN (SELECT pk.photo_id FROM photo_keywords pk JOIN keywords k ON k.id = pk.keyword_id
+                       WHERE k.name = ? COLLATE NOCASE)
+                """)
+            parameters.append(.text(keyword))
+        }
+        if let collection = filter.collectionID {
+            clauses.append("id IN (SELECT photo_id FROM collection_photos WHERE collection_id = ?)")
+            parameters.append(.integer(collection))
+        }
+        if let ids = filter.photoIDs {
+            // Whole numbers only, so they can be written into the statement
+            // (a large set would exceed SQLite's parameter limit).
+            clauses.append(ids.isEmpty ? "0" : "id IN (\(ids.sorted().map(String.init).joined(separator: ",")))")
         }
 
         let effectiveDate = "COALESCE(capture_date, file_modified_at, imported_at)"
@@ -529,7 +856,12 @@ public final class Catalogue: @unchecked Sendable {
             focalLength: row["focal_length"].double,
             rating: Int(row["rating"].int64 ?? 0),
             colorLabel: ColorLabel(rawValue: Int(row["color_label"].int64 ?? 0)) ?? .none,
-            importedAt: date(row["imported_at"]) ?? Date(timeIntervalSince1970: 0)
+            importedAt: date(row["imported_at"]) ?? Date(timeIntervalSince1970: 0),
+            flag: PhotoFlag(rawValue: Int(row["flag"].int64 ?? 0)) ?? .none,
+            title: row["title"].string,
+            caption: row["caption"].string,
+            masterID: row["master_id"].int64,
+            copyName: row["copy_name"].string
         )
     }
 }

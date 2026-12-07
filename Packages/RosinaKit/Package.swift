@@ -30,7 +30,7 @@ let package = Package(
         .target(name: "RosinaCatalogue", dependencies: ["CSQLite"]),
 
         // Library: file-type detection, folder scanning, import, metadata, thumbnails.
-        .target(name: "RosinaLibrary", dependencies: ["RosinaCatalogue"]),
+        .target(name: "RosinaLibrary", dependencies: ["RosinaCatalogue", "RosinaExport"]),
 
         // Registry describing every Rosina module and its build phase.
         .target(name: "RosinaModules"),

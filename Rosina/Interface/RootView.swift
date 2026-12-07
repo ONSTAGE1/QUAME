@@ -34,6 +34,9 @@ struct RootView: View {
         }
         .background(Theme.background)
         .tint(Theme.textSecondary)
+        .sheet(item: $appState.settingsSheet) { mode in
+            SettingsGroupsSheet(mode: mode)
+        }
         .onAppear {
             // A newly imported session is analysed automatically, on this Mac.
             library.onPhotosImported = { photos in

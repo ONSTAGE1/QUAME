@@ -28,6 +28,29 @@ struct InfoPanelView: View {
                             .foregroundStyle(Theme.textTertiary)
                     }
                 }
+                CollapsibleSection("Keywording") {
+                    KeywordingView(photo: photo)
+                }
+                CollapsibleSection("Keyword List", expanded: false) {
+                    if library.keywordCounts.isEmpty {
+                        Text("No keywords yet.").font(.system(size: 11)).foregroundStyle(Theme.textTertiary)
+                    }
+                    ForEach(library.keywordCounts, id: \.name) { keyword in
+                        HStack {
+                            Text(keyword.name)
+                            Spacer()
+                            Text("\(keyword.count)").foregroundStyle(Theme.textTertiary)
+                        }
+                        .font(.system(size: 11))
+                        .foregroundStyle(library.source == .keyword(keyword.name) ? Theme.accent : Theme.textPrimary)
+                        .contentShape(Rectangle())
+                        .onTapGesture { library.show(.keyword(keyword.name)) }
+                        .help("Show photographs with this keyword")
+                    }
+                }
+                CollapsibleSection("Title & Caption", expanded: false) {
+                    TitleCaptionEditor(photo: photo).id(photo.id)
+                }
                 CollapsibleSection("Metadata") {
                     if !FileManager.default.fileExists(atPath: photo.originalPath) {
                         Label("Original file not found. It may have been moved, or its drive is disconnected.",
@@ -126,4 +149,125 @@ private extension Array where Element == String {
         guard count > 1, let make = first else { return model }
         return model.lowercased().hasPrefix(make.lowercased()) ? model : "\(make) \(model)"
     }
+}
+
+/// The focused photograph's keywords, with a field to add more to the selection.
+private struct KeywordingView: View {
+    @EnvironmentObject private var library: LibraryViewModel
+    let photo: PhotoRecord
+    @State private var entry = ""
+
+    var body: some View {
+        let keywords = library.keywords(for: photo)
+        VStack(alignment: .leading, spacing: 6) {
+            if keywords.isEmpty {
+                Text("No keywords.").font(.system(size: 11)).foregroundStyle(Theme.textTertiary)
+            }
+            FlowRow(items: keywords) { keyword in
+                HStack(spacing: 3) {
+                    Text(keyword)
+                    Button {
+                        library.removeKeyword(keyword)
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove from the selected photographs")
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 3).fill(Theme.panelRaised))
+            }
+            TextField("Add keywords, separated by commas", text: $entry)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .onSubmit {
+                    library.addKeywords(entry)
+                    entry = ""
+                }
+            if library.selection.count > 1 {
+                Text("Keywords are added to all \(library.selection.count) selected photographs.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
+    }
+}
+
+/// Wraps small views onto as many lines as they need.
+private struct FlowRow<Item: Hashable, Content: View>: View {
+    let items: [Item]
+    @ViewBuilder let content: (Item) -> Content
+
+    var body: some View {
+        FlowLayout(spacing: 4) {
+            ForEach(items, id: \.self) { content($0) }
+        }
+    }
+}
+
+private struct FlowLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 260
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: width, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+/// Title and caption of the focused photograph, saved when editing ends.
+private struct TitleCaptionEditor: View {
+    @EnvironmentObject private var library: LibraryViewModel
+    let photo: PhotoRecord
+    @State private var title = ""
+    @State private var caption = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Title", text: $title)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            TextField("Caption", text: $caption, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(2...5)
+            Button("Save") { save() }
+                .buttonStyle(RosinaButtonStyle())
+                .disabled(title == (photo.title ?? "") && caption == (photo.caption ?? ""))
+        }
+        .controlSize(.small)
+        .onAppear {
+            title = photo.title ?? ""
+            caption = photo.caption ?? ""
+        }
+    }
+
+    private func save() { library.setTitle(title, caption: caption, for: photo) }
 }

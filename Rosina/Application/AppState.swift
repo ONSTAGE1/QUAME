@@ -85,6 +85,8 @@ final class AppState: ObservableObject {
     @Published var showLeftPanel = true
     @Published var showRightPanel = true
     @Published var showFilmstrip = true
+    /// The Copy Settings / Sync Settings sheet, when open.
+    @Published var settingsSheet: SettingsGroupsSheet.Mode?
 
     func toggleSidePanels() {
         let show = !(showLeftPanel || showRightPanel)

@@ -1,5 +1,6 @@
 import SwiftUI
 import RosinaPlugins
+import RosinaCatalogue
 import AppKit
 
 @main
@@ -37,6 +38,27 @@ struct RosinaApp: App {
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             }
             CommandMenu("Photo") {
+                Button("Pick") { library.setFlag(.picked) }
+                Button("Reject") { library.setFlag(.rejected) }
+                Button("Unflag") { library.setFlag(.none) }
+                Divider()
+                Button("Create Virtual Copy") { library.createVirtualCopy() }
+                    .keyboardShortcut("'", modifiers: [.command])
+                Divider()
+                Button("Copy Settings…") { prepareDevelop(); appState.settingsSheet = .copy }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                Button("Paste Settings") {
+                    var targets = library.selectedPhotos
+                    if targets.isEmpty, let focused = library.focusedPhoto { targets = [focused] }
+                    let changed = develop.pasteSettings(to: targets)
+                    library.notice = "Pasted settings onto \(changed) photograph\(changed == 1 ? "" : "s")."
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+                .disabled(develop.copiedSettings == nil)
+                Button("Sync Settings…") { prepareDevelop(); appState.settingsSheet = .sync }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(library.selection.count < 2)
+                Divider()
                 Menu("Edit In") {
                     ForEach(Array(plugins.editors.enumerated()), id: \.element.id) { index, editor in
                         if index == 0 {
@@ -84,6 +106,12 @@ struct RosinaApp: App {
 
 extension RosinaApp {
     /// Sends the selected photographs (or the focused one) to an external editor.
+    /// Copy and sync work from the focused photograph's edit.
+    @MainActor
+    fileprivate func prepareDevelop() {
+        develop.load(library.focusedPhoto, catalogue: library.catalogue)
+    }
+
     @MainActor
     fileprivate func editIn(_ editor: ExternalEditor) {
         var photos = library.selectedPhotos

@@ -107,7 +107,7 @@ private struct PhotoGridCell: View {
             VStack(spacing: 0) {
                 HStack {
                     Spacer()
-                    Text(photo.fileName)
+                    Text(photo.displayName)
                         .font(.system(size: 9))
                         .foregroundStyle(Theme.textTertiary)
                         .lineLimit(1)
@@ -119,7 +119,17 @@ private struct PhotoGridCell: View {
                 ThumbnailImage(photo: photo, store: library.thumbnails)
                     .frame(width: size * 0.82, height: size * 0.66)
                     .frame(maxHeight: .infinity)
+                    .opacity(photo.flag == .rejected ? 0.35 : 1)
                 HStack(spacing: 4) {
+                    if photo.flag == .picked {
+                        Image(systemName: "flag.fill").font(.system(size: 8)).foregroundStyle(Theme.accent)
+                    } else if photo.flag == .rejected {
+                        Image(systemName: "xmark.square.fill").font(.system(size: 8)).foregroundStyle(Theme.textSecondary)
+                    }
+                    if photo.isVirtualCopy {
+                        Image(systemName: "square.on.square").font(.system(size: 8)).foregroundStyle(Theme.textTertiary)
+                            .help("Virtual copy")
+                    }
                     RatingBadge(rating: photo.rating)
                     Spacer(minLength: 2)
                     if photo.isRaw {
@@ -205,6 +215,31 @@ struct PhotoContextMenu: View {
                     }
                 }
             }
+        }
+        Menu("Flag") {
+            Button("Pick") { library.setFlag(.picked, forPhotoIDs: ids) }
+            Button("Reject") { library.setFlag(.rejected, forPhotoIDs: ids) }
+            Button("Unflag") { library.setFlag(.none, forPhotoIDs: ids) }
+        }
+        if !library.collections.filter({ !$0.isSmart }).isEmpty {
+            Menu("Add to Collection") {
+                ForEach(library.collections.filter { !$0.isSmart }) { collection in
+                    Button(collection.name) {
+                        if !library.selection.contains(photo.id) { library.select(photo) }
+                        library.addSelection(toCollection: collection.id)
+                    }
+                }
+            }
+        }
+        if case .collection = library.source {
+            Button("Remove from This Collection") {
+                if !library.selection.contains(photo.id) { library.select(photo) }
+                library.removeSelectionFromCurrentCollection()
+            }
+        }
+        Button("Create Virtual Copy") {
+            library.select(photo)
+            library.createVirtualCopy()
         }
         Divider()
         Button("Show in Finder") { library.revealInFinder(photo) }
