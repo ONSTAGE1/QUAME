@@ -59,7 +59,7 @@ public enum Retouching {
         make(.faceDetail, "Facial Detail", "Sharpens fine detail across the face."),
     ]
     public static let hair: [RetouchDescriptor] = [
-        make(.flyawayRemoval, "Flyaway Removal", "Removes thin stray hairs around the outline of the head."),
+        make(.flyawayRemoval, "Flyaway Removal", "Removes stray hairs that cross the background around the head and rebuilds the background behind them. Braids, locs and curls are left alone."),
         make(.flyawayReach, "Reach", "How far outside the hair outline to clean.", 10...100, 40),
         make(.eyebrowStrays, "Eyebrow Strays", "Removes stray hairs just outside the eyebrows."),
         make(.facialHair, "Fine Facial Hair", "Fades fine hairs on the skin."),

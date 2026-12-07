@@ -50,7 +50,7 @@ enum RetouchKind {
     var overlayTitle: String {
         switch self {
         case .portrait: return "Show Detected Skin"
-        case .hair: return "Show Flyaway Area"
+        case .hair: return "Show Detected Flyaways"
         case .fabric: return "Show Detected Clothing"
         case .magic: return "Show Detected Subject"
         }
@@ -62,8 +62,8 @@ enum RetouchKind {
             return ["Works on every face found in the photograph.",
                     "Faces and skin are detected on this Mac. Facial structure is never reshaped."]
         case .hair:
-            return ["Automatic removal only touches thin strands outside the outline of the head, so curls, braids, locs, afros and edges inside the hairstyle are left alone.",
-                    "Assisted brush: removes thin strands under the brush. Manual brush: replaces everything under the brush with reconstructed background."]
+            return ["Flyaway removal finds single stray hairs that cross the background outside the outline of the head, removes them and rebuilds the background behind them. Curls, braids, locs, afros and edges inside the hairstyle are left alone. Raise the strength to catch fainter strands.",
+                    "Assisted brush: removes thin strands under the brush and rebuilds what is behind them. Manual brush: replaces everything under the brush with reconstructed background."]
         case .fabric:
             return ["Flattens creases; it does not move, straighten or reshape clothing, and never changes body shape.",
                     "Paint with the area brush to correct only chosen garments. Without painted areas, detected clothing is used."]

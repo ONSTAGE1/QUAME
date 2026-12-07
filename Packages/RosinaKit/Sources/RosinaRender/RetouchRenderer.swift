@@ -99,11 +99,18 @@ extension RenderEngine {
     /// and large holes are still filled. The fill is smooth: it continues
     /// tone and colour, not texture or structure.
     private func filled(_ image: CIImage, mask: CIImage, scale: Double) -> CIImage {
+        maskBlend(fillImage(image, mask: mask, scale: scale), over: image, mask: mask)
+    }
+
+    /// The fill itself: what the masked area is rebuilt with. `radii` run from
+    /// coarse to fine; thin holes need only fine ones.
+    private func fillImage(_ image: CIImage, mask: CIImage, scale: Double,
+                           radii: [Double] = [256, 64, 16, 4]) -> CIImage {
         let extent = image.extent
         let clear = CIImage(color: CIColor.clear).cropped(to: extent)
         let hole = maskBlend(clear, over: image, mask: hardened(mask))    // premultiplied, alpha = 1 − mask
         var stacked: CIImage?
-        for radius in [256.0, 64, 16, 4] {
+        for radius in radii {
             let level = blur(hole, radius: radius * scale)
             if let below = stacked {
                 stacked = level.applyingFilter("CISourceOverCompositing", parameters: [kCIInputBackgroundImageKey: below])
@@ -112,10 +119,89 @@ extension RenderEngine {
             }
         }
         guard let stacked else { return image }
-        let fill = stacked.applyingFilter("CIUnpremultiply").applyingFilter("CIColorMatrix", parameters: [
+        return stacked.applyingFilter("CIUnpremultiply").applyingFilter("CIColorMatrix", parameters: [
             "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
         ]).cropped(to: extent)
-        return maskBlend(fill, over: image, mask: mask)
+    }
+
+    // MARK: Strand removal
+
+    /// A grey image whose value is the luminance.
+    private func lumaImage(_ image: CIImage) -> CIImage {
+        let weights = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)
+        return image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": weights, "inputGVector": weights, "inputBVector": weights,
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+        ])
+    }
+
+    /// `a − b`, per channel.
+    private func difference(_ a: CIImage, _ b: CIImage) -> CIImage {
+        scaled(b, by: -1, alpha: 0).applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: a])
+            .cropped(to: a.extent)
+    }
+
+    /// 0 below `threshold`, rising to 1 over `softness` above it.
+    private func thresholded(_ grey: CIImage, at threshold: Double, softness: Double) -> CIImage {
+        let gain = CGFloat(1 / max(softness, 1e-4))
+        let bias = CGFloat(-threshold) * gain
+        return grey.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: gain, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: gain, y: 0, z: 0, w: 0),
+            "inputBVector": CIVector(x: gain, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 1),
+        ]).applyingFilter("CIColorClamp")
+    }
+
+    /// Finds thin strands (lines at most about 2 × `radius` pixels wide that are
+    /// darker or lighter than what is around them) inside `region`, and rebuilds
+    /// what is behind them from the surroundings. It does not blur: pixels that
+    /// are not strands are left exactly as they were.
+    ///
+    /// - Parameters:
+    ///   - background: when given, only strands mostly surrounded by it are
+    ///     removed. This is what tells a flyaway against the backdrop from the
+    ///     edge of a braid, loc or curl, which is surrounded by hair.
+    ///   - sensitivity: 0...1; higher finds fainter strands.
+    /// - Returns: the retouched image and the mask of what was removed.
+    func removeStrands(_ image: CIImage, region: CIImage, background: CIImage?,
+                       sensitivity: Double, scale: Double) -> (image: CIImage, mask: CIImage) {
+        let extent = image.extent
+        // Measured on display-encoded brightness: the renderer works in linear
+        // light, where dark strands would barely differ from a dark backdrop.
+        let luma = lumaImage(image).applyingFilter("CILinearToSRGBToneCurve")
+        let radius = max(2 * scale, 1)
+        let closing = morphology(morphology(luma, "CIMorphologyMaximum", radius: radius), "CIMorphologyMinimum", radius: radius)
+        let opening = morphology(morphology(luma, "CIMorphologyMinimum", radius: radius), "CIMorphologyMaximum", radius: radius)
+        let darkLines = difference(closing, luma)
+        let lightLines = difference(luma, opening)
+        let residual = darkLines.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: lightLines])
+            .cropped(to: extent)
+
+        let threshold = 0.04 - 0.028 * min(max(sensitivity, 0), 1)
+        var mask = multiplied(thresholded(residual, at: threshold, softness: 0.008), region)
+        if let background {
+            let around = background.clampedToExtent()
+                .applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: max(5 * scale, 2)])
+                .cropped(to: extent)
+            mask = multiplied(mask, thresholded(around, at: 0.55, softness: 0.08))
+        }
+        // Cover the strand's soft edge, then feather by a fraction of a pixel.
+        mask = morphology(mask, "CIMorphologyMaximum", radius: max(scale, 1))
+        let soft = scaled(blur(mask, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp")
+
+        // Rebuild from the nearby background, with matching grain so the area
+        // is not suspiciously smooth.
+        var fill = fillImage(image, mask: soft, scale: scale, radii: [40, 14, 5, 2])
+        if let random = CIFilter(name: "CIRandomGenerator")?.outputImage {
+            let amplitude: CGFloat = 0.018
+            let grain = random.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: amplitude, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: amplitude, y: 0, z: 0, w: 0),
+                "inputBVector": CIVector(x: amplitude, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBiasVector": CIVector(x: -amplitude / 2, y: -amplitude / 2, z: -amplitude / 2, w: 0),
+            ]).cropped(to: extent)
+            fill = grain.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: fill]).cropped(to: extent)
+        }
+        return (maskBlend(fill, over: image, mask: soft), soft)
     }
 
     private func colorAdjusted(_ image: CIImage, _ configure: (inout EditSettings) -> Void) -> CIImage {
@@ -278,25 +364,26 @@ extension RenderEngine {
         let person = needsPerson ? subjectMasks.mask(.people, for: input, context: context, cacheKey: cacheKey) : nil
 
         if let person, value(.flyawayRemoval) > 0 || overlay == .hairBand {
-            // The band just outside the silhouette, around the head only. The
-            // body of the hair is inside the silhouette and is never touched.
+            // Search only outside the silhouette, around the head. The body of
+            // the hair is inside the silhouette and is never touched.
             let reach = retouch[.flyawayReach] / 100
             var band = maskBlend(CIImage(color: CIColor.black).cropped(to: extent),
                                  over: dilated(person, radius: (15 + 85 * reach) * scale), mask: person)
             if !faces.isEmpty, let head = regionMask(faces.map { FaceGeometry.headShape($0, reach: reach) }, feather: 20) {
                 band = multiplied(band, head)
             }
-            band = blur(band, radius: 2 * scale)
-            if overlay == .hairBand { overlayMask = band }
-            if value(.flyawayRemoval) > 0 {
-                let amount = value(.flyawayRemoval)
-                let cleaned = removeThinStructures(image, radius: (1.5 + 3 * amount) * scale)
-                image = maskBlend(cleaned, over: image, mask: scaled(band, by: CGFloat(min(amount * 1.5, 1)), alpha: 1))
-            }
+            // Strands are removed only where they cross the backdrop: each must
+            // be surrounded mostly by background, not by hair.
+            let removal = removeStrands(image, region: band, background: inverted(person),
+                                        sensitivity: max(value(.flyawayRemoval), 0.5), scale: scale)
+            if overlay == .hairBand { overlayMask = removal.mask }
+            if value(.flyawayRemoval) > 0 { image = removal.image }
         }
         if let mask = strokeMask(retouch[.hairAssisted], extent: extent, feather: 2 * scale) {
-            image = maskBlend(removeThinStructures(image, radius: 3.5 * scale), over: image, mask: mask)
-            if overlay == .brush(.hairAssisted) { overlayMask = mask }
+            // Under the brush, every thin strand is removed and rebuilt from around it.
+            let removal = removeStrands(image, region: mask, background: nil, sensitivity: 0.75, scale: scale)
+            image = removal.image
+            if overlay == .brush(.hairAssisted) { overlayMask = removal.mask }
         }
         if let mask = strokeMask(retouch[.hairManual], extent: extent, feather: 2 * scale) {
             image = filled(image, mask: mask, scale: scale)
