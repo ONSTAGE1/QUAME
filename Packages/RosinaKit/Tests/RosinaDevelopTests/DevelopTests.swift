@@ -74,7 +74,9 @@ final class ColorTransformTests: XCTestCase {
     func testEveryNonGeometricAdjustmentChangesTheImageAndStaysInRange() {
         let spatial: Set<AdjustmentID> = [.exposure, .temperature, .tint, .sharpening, .sharpenRadius, .noiseReduction,
                                           .texture, .clarity, .grain, .vignette, .vignetteMidpoint, .straighten,
-                                          .perspectiveVertical, .perspectiveHorizontal, .gradingBalance]
+                                          .perspectiveVertical, .perspectiveHorizontal, .gradingBalance,
+                                          .lensDistortion, .lensVignetting, .lensVignettingMidpoint,
+                                          .fringeRedCyan, .fringeBlueYellow]
         for descriptor in Adjustments.all where !spatial.contains(descriptor.id) {
             if descriptor.id.rawValue.hasSuffix(".hue") && descriptor.id.rawValue.hasPrefix("grading") { continue }
             for extreme in [descriptor.range.lowerBound, descriptor.range.upperBound] where extreme != descriptor.defaultValue {

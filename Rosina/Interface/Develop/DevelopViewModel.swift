@@ -27,6 +27,14 @@ final class DevelopViewModel: ObservableObject {
     /// The brush being painted with. While set, the preview shows the
     /// unrotated, uncropped photograph so strokes land where they are drawn.
     @Published var activeBrush: BrushLayer? { didSet { if activeBrush != oldValue { scheduleRender() } } }
+    /// Spot removal tool: click on the photograph to remove a spot.
+    @Published var spotTool = false { didSet { if spotTool != oldValue { scheduleRender() } } }
+    @Published var spotMode: Spot.Mode = .heal
+    /// New spot radius as a fraction of the photograph's longest edge.
+    @Published var spotRadius = 0.012
+    @Published var selectedSpotID: UUID?
+    /// The brush mask being painted (or erased), when painting.
+    @Published var maskPaint: MaskPaintTarget? { didSet { if maskPaint != oldValue { scheduleRender() } } }
     /// Brush radius as a fraction of the photograph's longest edge.
     @Published var brushRadius = 0.015
     @Published var retouchOverlay: RetouchOverlay? { didSet { if retouchOverlay != oldValue { scheduleRender() } } }
@@ -58,6 +66,9 @@ final class DevelopViewModel: ObservableObject {
         selectedMaskID = nil
         activeBrush = nil
         beforeImage = nil
+        spotTool = false
+        selectedSpotID = nil
+        maskPaint = nil
         history = EditHistory()
         settings = EditSettings()
         loadGeneration += 1
@@ -128,7 +139,8 @@ final class DevelopViewModel: ObservableObject {
                 options.applyCrop = !self.isCropping
                 options.maskOverlayID = self.showMaskOverlay && !self.showBefore ? self.selectedMaskID : nil
                 options.retouchOverlay = self.showBefore ? nil : self.retouchOverlay
-                options.bypassGeometry = self.activeBrush != nil
+                // Painting and spot tools work on the whole, unrotated photograph.
+                options.bypassGeometry = self.activeBrush != nil || self.spotTool || self.maskPaint != nil
                 let wantsBefore = self.isComparing && self.activeBrush == nil
                 let engine = self.engine
                 let key = photo.originalPath
@@ -434,6 +446,60 @@ final class DevelopViewModel: ObservableObject {
             })
     }
 
+    // MARK: Spot removal
+
+    func addSpot(x: Double, y: Double, aspect: Double) {
+        let spot = Spot.at(x: x, y: y, radius: spotRadius, aspect: aspect, mode: spotMode)
+        update("Spot Removal") { $0.spots.append(spot) }
+        selectedSpotID = spot.id
+    }
+
+    var selectedSpot: Spot? { settings.spots.first { $0.id == selectedSpotID } }
+
+    /// Moves a spot's source while dragging; call `commit` when done.
+    func moveSpotSource(_ id: UUID, x: Double, y: Double) {
+        guard let index = settings.spots.firstIndex(where: { $0.id == id }) else { return }
+        settings.spots[index].sourceX = min(max(x, 0), 1)
+        settings.spots[index].sourceY = min(max(y, 0), 1)
+        scheduleRender()
+    }
+
+    func spotBinding(_ id: UUID, _ keyPath: WritableKeyPath<Spot, Double>) -> Binding<Double> {
+        Binding(
+            get: { [weak self] in self?.settings.spots.first { $0.id == id }?[keyPath: keyPath] ?? 0 },
+            set: { [weak self] value in
+                guard let self, let index = self.settings.spots.firstIndex(where: { $0.id == id }) else { return }
+                self.settings.spots[index][keyPath: keyPath] = value
+                self.scheduleRender()
+            })
+    }
+
+    func setSpotMode(_ id: UUID, _ mode: Spot.Mode) {
+        update("Spot \(mode.displayName)") { settings in
+            if let index = settings.spots.firstIndex(where: { $0.id == id }) { settings.spots[index].mode = mode }
+        }
+    }
+
+    func deleteSpot(_ id: UUID) {
+        update("Delete Spot") { $0.spots.removeAll { $0.id == id } }
+        if selectedSpotID == id { selectedSpotID = nil }
+    }
+
+    func clearSpots() {
+        update("Clear Spots") { $0.spots = [] }
+        selectedSpotID = nil
+    }
+
+    // MARK: Brush masks
+
+    func addMaskStroke(_ stroke: BrushStroke) {
+        guard let target = maskPaint else { return }
+        update(target.erase ? "Erase Brush Mask" : "Paint Brush Mask") { settings in
+            guard let index = settings.masks.firstIndex(where: { $0.id == target.maskID }) else { return }
+            if target.erase { settings.masks[index].eraseStrokes.append(stroke) } else { settings.masks[index].strokes.append(stroke) }
+        }
+    }
+
     func addStroke(_ stroke: BrushStroke, to layer: BrushLayer) {
         guard !stroke.points.isEmpty else { return }
         update(layer.displayName) { $0.retouch[layer].append(stroke) }
@@ -482,6 +548,15 @@ final class DevelopViewModel: ObservableObject {
     // MARK: Keyboard
 
     func handleKey(_ event: NSEvent) -> Bool {
+        if (event.keyCode == 51 || event.keyCode == 117), spotTool, let id = selectedSpotID {   // delete
+            deleteSpot(id)
+            return true
+        }
+        if event.keyCode == 53, spotTool || maskPaint != nil {   // escape leaves the tool
+            spotTool = false
+            maskPaint = nil
+            return true
+        }
         if event.keyCode == 36, isCropping {        // return closes the crop tool
             isCropping = false
             return true
@@ -489,7 +564,17 @@ final class DevelopViewModel: ObservableObject {
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "\\": showBefore.toggle(); return true
         case "r": isCropping.toggle(); return true
+        case "q":
+            spotTool.toggle()
+            if spotTool { isCropping = false; maskPaint = nil }
+            return true
         default: return false
         }
     }
+}
+
+/// Which brush mask is being painted, and whether strokes erase.
+struct MaskPaintTarget: Equatable {
+    var maskID: UUID
+    var erase: Bool
 }

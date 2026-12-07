@@ -28,7 +28,18 @@ struct DevelopAdjustmentPanel: View {
                 PanelSection("Detail", resetIDs: Adjustments.detail.map(\.id)) {
                     ForEach(Adjustments.detail) { DescriptorSlider(descriptor: $0) }
                 }
-                PanelSection("Optics", resetIDs: Adjustments.optics.map(\.id)) {
+                if develop.spotTool { SpotRemovalSection() }
+                PanelSection("Lens Corrections", resetIDs: Adjustments.lens.map(\.id)) {
+                    if let lens = develop.photo?.lensModel {
+                        Text(lens).font(.system(size: 11)).foregroundStyle(Theme.textPrimary)
+                    }
+                    ForEach(Adjustments.lens) { DescriptorSlider(descriptor: $0) }
+                    Text("Set by eye: Rosina has no lens-profile database. Distortion straightens lines that bow out (+) or in (−); the fringe sliders line up coloured edges.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                PanelSection("Effects", resetIDs: Adjustments.optics.map(\.id)) {
                     ForEach(Adjustments.optics) { DescriptorSlider(descriptor: $0) }
                 }
                 CropSection()
@@ -329,6 +340,30 @@ private struct MaskEditor: View {
                                  onCommit: { develop.commit("Mask \(parameter.name)") })
             }
 
+            if mask.kind == .brush {
+                HStack(spacing: 8) {
+                    Toggle(isOn: Binding(
+                        get: { develop.maskPaint == MaskPaintTarget(maskID: mask.id, erase: false) },
+                        set: { develop.maskPaint = $0 ? MaskPaintTarget(maskID: mask.id, erase: false) : nil })) {
+                        Label("Paint", systemImage: "paintbrush.pointed")
+                    }
+                    Toggle(isOn: Binding(
+                        get: { develop.maskPaint == MaskPaintTarget(maskID: mask.id, erase: true) },
+                        set: { develop.maskPaint = $0 ? MaskPaintTarget(maskID: mask.id, erase: true) : nil })) {
+                        Label("Erase", systemImage: "eraser")
+                    }
+                }
+                .toggleStyle(.button)
+                .controlSize(.small)
+                AdjustmentSlider(title: "Brush Size", range: 0.3...8, defaultValue: 1.5, fractionDigits: 1,
+                                 value: Binding(get: { develop.brushRadius * 100 }, set: { develop.brushRadius = $0 / 100 }),
+                                 onCommit: {})
+                Text("\(mask.strokes.count) painted, \(mask.eraseStrokes.count) erased. While painting, the whole photograph is shown uncropped.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Text("Adjustments inside the mask")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
@@ -428,6 +463,10 @@ private struct DevelopToolStrip: View {
             tool("circle.lefthalf.filled", "Show Mask Overlay", isOn: develop.showMaskOverlay) {
                 develop.showMaskOverlay.toggle()
             }
+            tool("bandage", "Spot Removal (Q)", isOn: develop.spotTool) {
+                develop.spotTool.toggle()
+                if develop.spotTool { develop.isCropping = false; develop.maskPaint = nil }
+            }
             tool("rectangle.lefthalf.inset.filled", "Before (\\)", isOn: develop.showBefore) {
                 develop.showBefore.toggle()
             }
@@ -446,5 +485,48 @@ private struct DevelopToolStrip: View {
         }
         .buttonStyle(.plain)
         .help(help)
+    }
+}
+
+/// Settings for the spot removal tool and the selected spot.
+private struct SpotRemovalSection: View {
+    @EnvironmentObject private var develop: DevelopViewModel
+
+    var body: some View {
+        CollapsibleSection("Spot Removal") {
+            Picker("", selection: $develop.spotMode) {
+                ForEach(Spot.Mode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            AdjustmentSlider(title: "Size", range: 0.2...8, defaultValue: 1.2, fractionDigits: 1,
+                             value: Binding(get: { develop.spotRadius * 100 }, set: { develop.spotRadius = $0 / 100 }),
+                             onCommit: {})
+            Text("Click a spot to remove it. Drag the dashed circle to choose where it copies from. Heal blends in the surrounding tone; clone copies exactly.")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let spot = develop.selectedSpot {
+                Picker("", selection: Binding(get: { spot.mode }, set: { develop.setSpotMode(spot.id, $0) })) {
+                    ForEach(Spot.Mode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                AdjustmentSlider(title: "Spot Size", range: 0.002...0.25, defaultValue: spot.radius, fractionDigits: 3,
+                                 value: develop.spotBinding(spot.id, \.radius), onCommit: { develop.commit("Spot Size") })
+                AdjustmentSlider(title: "Feather", range: 0...1, defaultValue: 0.5, fractionDigits: 2,
+                                 value: develop.spotBinding(spot.id, \.feather), onCommit: { develop.commit("Spot Feather") })
+                AdjustmentSlider(title: "Opacity", range: 0...1, defaultValue: 1, fractionDigits: 2,
+                                 value: develop.spotBinding(spot.id, \.opacity), onCommit: { develop.commit("Spot Opacity") })
+                Button("Delete Spot") { develop.deleteSpot(spot.id) }
+                    .buttonStyle(RosinaButtonStyle())
+            }
+            if !develop.settings.spots.isEmpty {
+                Button("Clear All \(develop.settings.spots.count) Spots") { develop.clearSpots() }
+                    .buttonStyle(RosinaButtonStyle())
+            }
+        }
     }
 }

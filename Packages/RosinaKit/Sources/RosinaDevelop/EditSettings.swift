@@ -85,7 +85,7 @@ public enum ColorProfile: String, CaseIterable, Codable, Sendable {
 }
 
 public enum MaskKind: String, CaseIterable, Codable, Sendable {
-    case linearGradient, radialGradient, luminanceRange, colorRange, subject, background, people
+    case linearGradient, radialGradient, luminanceRange, colorRange, subject, background, people, brush
 
     public var displayName: String {
         switch self {
@@ -96,6 +96,7 @@ public enum MaskKind: String, CaseIterable, Codable, Sendable {
         case .subject: return "Select Subject"
         case .background: return "Select Background"
         case .people: return "Select People"
+        case .brush: return "Brush"
         }
     }
 
@@ -114,6 +115,8 @@ public enum MaskKind: String, CaseIterable, Codable, Sendable {
         case .colorRange:
             return [.init("hue", "Hue", 0...360, 210), .init("width", "Range", 5...180, 40),
                     .init("minSaturation", "Min Saturation", 0...1, 0.15)]
+        case .brush:
+            return [.init("feather", "Feather", 0...1, 0.4)]
         case .subject, .background, .people:
             return []
         }
@@ -141,6 +144,11 @@ public struct Mask: Codable, Equatable, Identifiable, Sendable {
     public var parameters: [String: Double]
     /// Local adjustment values keyed by `AdjustmentID.rawValue`.
     public var adjustments: [String: Double]
+    /// For a brush mask: painted strokes, in the photograph's own (unrotated,
+    /// uncropped) coordinates.
+    public var strokes: [BrushStroke] = []
+    /// For a brush mask: strokes that erase from the painted area.
+    public var eraseStrokes: [BrushStroke] = []
 
     public init(kind: MaskKind, name: String? = nil) {
         self.id = UUID()
@@ -150,6 +158,31 @@ public struct Mask: Codable, Equatable, Identifiable, Sendable {
         self.isInverted = false
         self.parameters = [:]
         self.adjustments = [:]
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, isEnabled, isInverted, parameters, adjustments, strokes, eraseStrokes
+    }
+
+    // Masks saved before brush masks existed have no stroke keys.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(MaskKind.self, forKey: .kind)
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        isInverted = try c.decodeIfPresent(Bool.self, forKey: .isInverted) ?? false
+        parameters = try c.decodeIfPresent([String: Double].self, forKey: .parameters) ?? [:]
+        adjustments = try c.decodeIfPresent([String: Double].self, forKey: .adjustments) ?? [:]
+        strokes = try c.decodeIfPresent([BrushStroke].self, forKey: .strokes) ?? []
+        eraseStrokes = try c.decodeIfPresent([BrushStroke].self, forKey: .eraseStrokes) ?? []
+    }
+
+    /// Shapes for a brush mask: painted strokes, then erasing strokes.
+    public var brushShapes: [MaskShape] {
+        func points(_ stroke: BrushStroke) -> [MaskMath.Point] { stroke.points.map { MaskMath.Point(x: $0.x, y: $0.y) } }
+        return strokes.map { .stroke(points($0), radius: $0.radius) }
+            + eraseStrokes.map { .eraseStroke(points($0), radius: $0.radius) }
     }
 
     public func parameter(_ key: String) -> Double {
@@ -182,6 +215,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var masks: [Mask] = []
     /// Portrait, hair, fabric and Magic Studio retouching.
     public var retouch = RetouchSettings()
+    /// Spot removal (heal and clone).
+    public var spots: [Spot] = []
 
     public init() {}
 
@@ -212,5 +247,6 @@ public struct EditSettings: Codable, Equatable, Sendable {
         profile = try container.decodeIfPresent(ColorProfile.self, forKey: .profile) ?? .standard
         masks = try container.decodeIfPresent([Mask].self, forKey: .masks) ?? []
         retouch = try container.decodeIfPresent(RetouchSettings.self, forKey: .retouch) ?? RetouchSettings()
+        spots = try container.decodeIfPresent([Spot].self, forKey: .spots) ?? []
     }
 }

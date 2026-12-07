@@ -152,7 +152,7 @@ struct RetouchWorkspaceView: View {
                 Theme.background
                 if let image = develop.previewImage {
                     if let brush = develop.activeBrush {
-                        BrushCanvasView(image: image, layer: brush)
+                        BrushCanvasView(image: image) { develop.addStroke($0, to: brush) }
                     } else if develop.isComparing, let before = develop.beforeImage {
                         CompareSliderView(before: before, after: image)
                     } else {

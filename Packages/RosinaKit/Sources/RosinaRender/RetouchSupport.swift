@@ -88,15 +88,16 @@ enum MaskRasteriser {
                 context.setFillColor(gray: subtract ? 0 : 1, alpha: 1)
                 context.fillEllipse(in: CGRect(x: CGFloat(center.x - radiusX) * w, y: CGFloat(center.y - radiusY) * h,
                                                width: CGFloat(radiusX * 2) * w, height: CGFloat(radiusY * 2) * h))
-            case .stroke(let points, let radius):
+            case .stroke(let points, let radius), .eraseStroke(let points, let radius):
                 guard let first = points.first else { continue }
                 let r = CGFloat(radius) * max(w, h)
+                let tone: CGFloat = shape.isSubtracting ? 0 : 1
                 if points.count == 1 {
-                    context.setFillColor(gray: 1, alpha: 1)
+                    context.setFillColor(gray: tone, alpha: 1)
                     let c = pixel(first)
                     context.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
                 } else {
-                    context.setStrokeColor(gray: 1, alpha: 1)
+                    context.setStrokeColor(gray: tone, alpha: 1)
                     context.setLineWidth(r * 2)
                     context.setLineCap(.round)
                     context.setLineJoin(.round)

@@ -54,7 +54,11 @@ struct DevelopWorkspaceView: View {
             ZStack {
                 Theme.background
                 if let image = develop.previewImage {
-                    if develop.isCropping {
+                    if develop.spotTool {
+                        SpotCanvasView(image: image)
+                    } else if develop.maskPaint != nil {
+                        BrushCanvasView(image: image) { develop.addMaskStroke($0) }
+                    } else if develop.isCropping {
                         CropEditorView(image: image)
                     } else {
                         ZoomableImageView(image: image)

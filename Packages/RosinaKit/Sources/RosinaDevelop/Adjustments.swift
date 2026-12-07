@@ -72,6 +72,12 @@ public extension AdjustmentID {
     static let perspectiveHorizontal = AdjustmentID("perspectiveHorizontal")
     // Colour grading
     static let gradingBalance = AdjustmentID("grading.balance")
+    // Lens corrections (applied before everything else, to the whole frame)
+    static let lensDistortion = AdjustmentID("lens.distortion")
+    static let lensVignetting = AdjustmentID("lens.vignetting")
+    static let lensVignettingMidpoint = AdjustmentID("lens.vignettingMidpoint")
+    static let fringeRedCyan = AdjustmentID("lens.fringeRedCyan")
+    static let fringeBlueYellow = AdjustmentID("lens.fringeBlueYellow")
 
     static func hsl(_ band: HSLBand, _ component: HSLComponent) -> AdjustmentID {
         AdjustmentID("hsl.\(band.rawValue).\(component.rawValue)")
@@ -114,6 +120,11 @@ public enum Adjustments {
     public static let optics: [AdjustmentDescriptor] = [
         make(.vignette, "Vignetting"), make(.vignetteMidpoint, "Midpoint", 0...100, 50),
     ]
+    public static let lens: [AdjustmentDescriptor] = [
+        make(.lensDistortion, "Distortion"), make(.lensVignetting, "Lens Vignetting"),
+        make(.lensVignettingMidpoint, "Midpoint", 0...100, 50),
+        make(.fringeRedCyan, "Red / Cyan Fringe"), make(.fringeBlueYellow, "Blue / Yellow Fringe"),
+    ]
     public static let geometry: [AdjustmentDescriptor] = [
         make(.straighten, "Straighten", -45...45, digits: 1),
         make(.perspectiveVertical, "Vertical"), make(.perspectiveHorizontal, "Horizontal"),
@@ -148,7 +159,7 @@ public enum Adjustments {
     ]
 
     public static let all: [AdjustmentDescriptor] = {
-        var list = basicTone + whiteBalance + presence + detail + optics + geometry
+        var list = basicTone + whiteBalance + presence + detail + optics + lens + geometry
         for component in HSLComponent.allCases { list += hsl(component) }
         for zone in GradingZone.allCases { list += grading(zone) }
         list.append(gradingBalance)

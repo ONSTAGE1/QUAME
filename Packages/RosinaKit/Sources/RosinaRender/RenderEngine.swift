@@ -99,6 +99,9 @@ public final class RenderEngine: @unchecked Sendable {
     public func render(source: CIImage, settings: EditSettings, options: RenderOptions = RenderOptions(),
                        cacheKey: String? = nil) -> CIImage {
         var image = normalised(source)
+        if !options.bypassAdjustments && !LensMath.isIdentity(settings) {
+            image = applyLensCorrections(image, settings: settings)
+        }
         let extent = image.extent
         // Spatial radii are defined for a 2560-pixel image and scale with size.
         let scale = Double(max(extent.width, extent.height)) / 2560
@@ -109,6 +112,10 @@ public final class RenderEngine: @unchecked Sendable {
                 image = image.applyingFilter("CINoiseReduction", parameters: [
                     "inputNoiseLevel": noise / 100 * 0.08, "inputSharpness": 0.4,
                 ]).cropped(to: extent)
+            }
+
+            if !settings.spots.isEmpty {
+                image = applySpots(image, spots: settings.spots)
             }
 
             var retouchOverlayMask: CIImage?
@@ -264,6 +271,9 @@ public final class RenderEngine: @unchecked Sendable {
         case .subject, .background:
             image = subjectMasks.mask(.subject, for: base, context: context, cacheKey: cacheKey)
             if mask.kind == .background { invert.toggle() }
+        case .brush:
+            let feather = CGFloat(mask.parameter("feather") * 0.02 * max(width, height))
+            image = MaskRasteriser.rasterise(mask.brushShapes, extent: extent, feather: feather)
         case .people:
             image = subjectMasks.mask(.people, for: base, context: context, cacheKey: cacheKey)
         }
@@ -357,6 +367,65 @@ public final class RenderEngine: @unchecked Sendable {
             .cropped(to: extent)
         return noise.applyingFilter("CIOverlayBlendMode", parameters: [kCIInputBackgroundImageKey: image])
             .cropped(to: extent)
+    }
+
+    // MARK: Lens corrections
+
+    /// Radial warp: output at normalised radius r samples r × (1 + k r²).
+    /// Written in Core Image's kernel language, which is deprecated but still
+    /// supported; it needs no separate Metal build step.
+    private static let distortionKernel: CIWarpKernel? = CIWarpKernel(source: """
+        kernel vec2 rosinaRadialDistortion(vec2 centre, float halfDiagonal, float k, float fill) {
+            vec2 d = (destCoord() - centre) / halfDiagonal * fill;
+            float rr = dot(d, d);
+            return centre + d * (1.0 + k * rr) * halfDiagonal;
+        }
+        """)
+
+    func applyLensCorrections(_ input: CIImage, settings: EditSettings) -> CIImage {
+        var image = input
+        let extent = image.extent
+        let centre = CIVector(x: extent.midX, y: extent.midY)
+        let halfDiagonal = hypot(extent.width, extent.height) / 2
+
+        let k = LensMath.distortionCoefficient(settings[.lensDistortion])
+        if k != 0, let kernel = Self.distortionKernel {
+            let fill = LensMath.fillScale(k: k)
+            image = kernel.apply(extent: extent, roiCallback: { _, rect in
+                rect.insetBy(dx: -rect.width * 0.25 - 64, dy: -rect.height * 0.25 - 64)
+            }, image: image.clampedToExtent(), arguments: [centre, halfDiagonal, k, fill])?.cropped(to: extent) ?? image
+        }
+
+        let redScale = LensMath.fringeScale(settings[.fringeRedCyan])
+        let blueScale = LensMath.fringeScale(settings[.fringeBlueYellow])
+        if redScale != 1 || blueScale != 1 {
+            func only(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, alpha: CGFloat) -> CIImage {
+                image.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: g, z: 0, w: 0),
+                    "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
+                ])
+            }
+            func scaledAboutCentre(_ channel: CIImage, _ factor: Double) -> CIImage {
+                guard factor != 1 else { return channel }
+                let transform = CGAffineTransform(translationX: extent.midX, y: extent.midY)
+                    .scaledBy(x: CGFloat(factor), y: CGFloat(factor))
+                    .translatedBy(x: -extent.midX, y: -extent.midY)
+                return channel.clampedToExtent().transformed(by: transform).cropped(to: extent)
+            }
+            // Green stays put; red and blue are scaled slightly to line up with it.
+            let green = only(0, 1, 0, alpha: 1)
+            let red = scaledAboutCentre(only(1, 0, 0, alpha: 0), redScale)
+            let blue = scaledAboutCentre(only(0, 0, 1, alpha: 0), blueScale)
+            image = red.applyingFilter("CIAdditionCompositing", parameters: [
+                kCIInputBackgroundImageKey: blue.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: green]),
+            ]).cropped(to: extent)
+        }
+
+        let vignetting = settings[.lensVignetting]
+        if vignetting != 0 {
+            image = applyVignette(image, amount: vignetting / 100 * 0.7, midpoint: settings[.lensVignettingMidpoint] / 100)
+        }
+        return image
     }
 }
 #endif

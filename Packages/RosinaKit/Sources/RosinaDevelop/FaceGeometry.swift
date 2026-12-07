@@ -9,6 +9,8 @@ public enum MaskShape: Equatable, Sendable {
     case ellipse(center: MaskMath.Point, radiusX: Double, radiusY: Double, subtract: Bool)
     /// `radius` is a fraction of the image's longest edge.
     case stroke([MaskMath.Point], radius: Double)
+    /// A stroke that removes coverage drawn before it.
+    case eraseStroke([MaskMath.Point], radius: Double)
 
     /// Whether a normalised point lies inside this single shape.
     /// `aspect` is image width ÷ height (needed for strokes).
@@ -20,7 +22,7 @@ public enum MaskShape: Equatable, Sendable {
             guard rx > 0, ry > 0 else { return false }
             let dx = (p.x - center.x) / rx, dy = (p.y - center.y) / ry
             return dx * dx + dy * dy <= 1
-        case .stroke(let points, let radius):
+        case .stroke(let points, let radius), .eraseStroke(let points, let radius):
             // Work in units of the longest edge so the brush is round.
             let sx = aspect >= 1 ? 1 : aspect, sy = aspect >= 1 ? 1 / aspect : 1
             func scaled(_ q: MaskMath.Point) -> MaskMath.Point { .init(x: q.x * sx, y: q.y * sy) }
@@ -35,10 +37,11 @@ public enum MaskShape: Equatable, Sendable {
         }
     }
 
-    var isSubtracting: Bool {
+    public var isSubtracting: Bool {
         switch self {
         case .polygon(_, let subtract), .ellipse(_, _, _, let subtract): return subtract
         case .stroke: return false
+        case .eraseStroke: return true
         }
     }
 }

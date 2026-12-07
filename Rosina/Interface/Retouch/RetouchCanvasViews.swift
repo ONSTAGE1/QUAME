@@ -16,7 +16,8 @@ func fittedFrame(for imageSize: CGSize, in size: CGSize) -> CGRect {
 struct BrushCanvasView: View {
     @EnvironmentObject private var develop: DevelopViewModel
     let image: NSImage
-    let layer: BrushLayer
+    /// Receives each finished stroke.
+    let onStroke: (BrushStroke) -> Void
     @State private var current: [CGPoint] = []
 
     var body: some View {
@@ -52,7 +53,7 @@ struct BrushCanvasView: View {
                                        y: Double(($0.y - frame.minY) / frame.height))
                         }
                         current = []
-                        develop.addStroke(BrushStroke(points: points, radius: develop.brushRadius), to: layer)
+                        onStroke(BrushStroke(points: points, radius: develop.brushRadius))
                     }
             )
         }
@@ -116,5 +117,80 @@ struct CompareSliderView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(Capsule().fill(Theme.panel.opacity(0.85)))
+    }
+}
+
+/// Spot removal: click to remove a spot; drag a source circle to choose where
+/// it is copied from. Circles are drawn on the whole, unrotated photograph.
+struct SpotCanvasView: View {
+    @EnvironmentObject private var develop: DevelopViewModel
+    let image: NSImage
+    @State private var draggingSource: UUID?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let frame = fittedFrame(for: image.size, in: geometry.size)
+            let longest = max(frame.width, frame.height)
+            ZStack(alignment: .topLeading) {
+                Image(nsImage: image)
+                    .resizable()
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+                ForEach(develop.settings.spots) { spot in
+                    let target = CGPoint(x: frame.minX + spot.x * frame.width, y: frame.minY + spot.y * frame.height)
+                    let source = CGPoint(x: frame.minX + spot.sourceX * frame.width, y: frame.minY + spot.sourceY * frame.height)
+                    let radius = CGFloat(spot.radius) * longest
+                    let isSelected = develop.selectedSpotID == spot.id
+                    Path { path in
+                        path.move(to: source)
+                        path.addLine(to: target)
+                    }
+                    .stroke(Color.white.opacity(isSelected ? 0.6 : 0.25), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .allowsHitTesting(false)
+                    Circle()
+                        .strokeBorder(Color.white.opacity(isSelected ? 0.95 : 0.5), lineWidth: isSelected ? 2 : 1)
+                        .frame(width: radius * 2, height: radius * 2)
+                        .position(target)
+                        .onTapGesture { develop.selectedSpotID = spot.id }
+                    Circle()
+                        .strokeBorder(Color.white.opacity(isSelected ? 0.7 : 0.3), style: StrokeStyle(lineWidth: 1, dash: [4, 2]))
+                        .frame(width: radius * 2, height: radius * 2)
+                        .contentShape(Circle())
+                        .position(source)
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { value in
+                                    draggingSource = spot.id
+                                    develop.selectedSpotID = spot.id
+                                    develop.moveSpotSource(spot.id,
+                                                           x: Double((value.location.x - frame.minX) / frame.width),
+                                                           y: Double((value.location.y - frame.minY) / frame.height))
+                                }
+                                .onEnded { _ in
+                                    draggingSource = nil
+                                    develop.commit("Move Spot Source")
+                                }
+                        )
+                }
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                SpatialTapGesture().onEnded { value in
+                    guard frame.contains(value.location), frame.width > 0, frame.height > 0 else { return }
+                    // A tap on an existing spot selects it (handled above); elsewhere adds a spot.
+                    let x = Double((value.location.x - frame.minX) / frame.width)
+                    let y = Double((value.location.y - frame.minY) / frame.height)
+                    let hit = develop.settings.spots.contains { spot in
+                        hypot((spot.x - x) * Double(frame.width), (spot.y - y) * Double(frame.height)) <= spot.radius * Double(longest)
+                            || hypot((spot.sourceX - x) * Double(frame.width), (spot.sourceY - y) * Double(frame.height)) <= spot.radius * Double(longest)
+                    }
+                    if !hit {
+                        develop.addSpot(x: x, y: y, aspect: Double(frame.width / frame.height))
+                    }
+                }
+            )
+        }
+        .padding(20)
+        .background(Theme.background)
     }
 }

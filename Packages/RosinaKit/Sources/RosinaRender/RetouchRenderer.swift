@@ -388,4 +388,39 @@ extension RenderEngine {
         return (image, overlay == .subject ? subject : nil)
     }
 }
+extension RenderEngine {
+    /// Heal and clone spots. Each spot copies a circle from its source;
+    /// healing keeps the source's texture but takes the tone and colour of
+    /// the spot's surroundings.
+    func applySpots(_ input: CIImage, spots: [Spot]) -> CIImage {
+        var image = input
+        let extent = image.extent
+        let width = Double(extent.width), height = Double(extent.height), longest = max(width, height)
+        for spot in spots {
+            let radius = spot.radius * longest
+            guard radius >= 1 else { continue }
+            // Core Image's origin is bottom-left; spot coordinates are top-left.
+            let target = CGPoint(x: spot.x * width, y: (1 - spot.y) * height)
+            let source = CGPoint(x: spot.sourceX * width, y: (1 - spot.sourceY) * height)
+            let shifted = image.clampedToExtent()
+                .transformed(by: CGAffineTransform(translationX: target.x - source.x, y: target.y - source.y))
+                .cropped(to: extent)
+            var patch = shifted
+            if spot.mode == .heal {
+                let blurRadius = radius * 0.6
+                patch = bandAdjust(shifted, plus: blur(image, radius: blurRadius), minus: blur(shifted, radius: blurRadius), amount: 1)
+            }
+            let feather = min(max(spot.feather, 0), 1)
+            let opacity = CGFloat(min(max(spot.opacity, 0), 1))
+            guard let circle = CIFilter(name: "CIRadialGradient", parameters: [
+                kCIInputCenterKey: CIVector(x: target.x, y: target.y),
+                "inputRadius0": radius * (1 - feather * 0.8), "inputRadius1": radius,
+                "inputColor0": CIColor(red: opacity, green: opacity, blue: opacity), "inputColor1": CIColor.black,
+            ])?.outputImage?.cropped(to: extent) else { continue }
+            image = maskBlend(patch, over: image, mask: circle)
+        }
+        return image
+    }
+}
+
 #endif

@@ -176,6 +176,14 @@ Scripts/                   Helper scripts
 | Copy / paste / sync settings | ⇧⌘C choose parts to copy, ⇧⌘V paste onto the selection, ⇧⌘S sync from the focused photograph |
 | Snapshots | Develop › left panel › Snapshots › + ; click one to return to it |
 
+## Develop tools
+
+| Tool | How |
+| --- | --- |
+| Spot removal | Q or the bandage icon under the histogram. Click a spot to remove it; drag the dashed circle to pick the source. Heal blends the surrounding tone, clone copies exactly. Delete removes the selected spot |
+| Brush masks | Masks › Add Mask › Brush, then Paint or Erase. Strokes are stored on the uncropped photograph |
+| Lens corrections | Distortion, red/cyan and blue/yellow fringe, lens vignetting. Manual only: Rosina has no lens-profile database |
+
 ## Plugins
 
 Settings › Plugins switches each plugin on or off.

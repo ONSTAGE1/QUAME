@@ -4,7 +4,7 @@ import Foundation
 /// photographs one at a time.
 public enum SettingsGroup: String, CaseIterable, Codable, Sendable {
     case whiteBalance, basicTone, presence, toneCurve, hsl, colorMixer, colorGrading, calibration, profile
-    case detail, effects, geometry, masks, retouching, retouchBrushes
+    case detail, effects, lensCorrections, geometry, masks, spotRemoval, retouching, retouchBrushes
 
     public var displayName: String {
         switch self {
@@ -19,6 +19,8 @@ public enum SettingsGroup: String, CaseIterable, Codable, Sendable {
         case .profile: return "Profile"
         case .detail: return "Sharpening & Noise Reduction"
         case .effects: return "Vignetting & Grain"
+        case .lensCorrections: return "Lens Corrections"
+        case .spotRemoval: return "Spot Removal"
         case .geometry: return "Crop, Rotation & Geometry"
         case .masks: return "Masks"
         case .retouching: return "Retouching Strengths"
@@ -28,7 +30,7 @@ public enum SettingsGroup: String, CaseIterable, Codable, Sendable {
 
     /// Groups selected by default: everything that does not depend on where
     /// things are in one particular frame.
-    public static let defaultSelection: Set<SettingsGroup> = Set(allCases).subtracting([.geometry, .masks, .retouchBrushes])
+    public static let defaultSelection: Set<SettingsGroup> = Set(allCases).subtracting([.geometry, .masks, .spotRemoval, .retouchBrushes])
 
     /// The group a scalar adjustment belongs to.
     public static func group(of id: AdjustmentID) -> SettingsGroup {
@@ -37,6 +39,7 @@ public enum SettingsGroup: String, CaseIterable, Codable, Sendable {
         if key.hasPrefix("mixer.") { return .colorMixer }
         if key.hasPrefix("grading.") { return .colorGrading }
         if key.hasPrefix("calibration.") { return .calibration }
+        if key.hasPrefix("lens.") { return .lensCorrections }
         switch id {
         case .temperature, .tint: return .whiteBalance
         case .exposure, .contrast, .highlights, .shadows, .whites, .blacks: return .basicTone
@@ -79,6 +82,13 @@ public extension EditSettings {
             result.retouch.background = source.retouch.background
         }
         if groups.contains(.retouchBrushes) { result.retouch.strokes = source.retouch.strokes }
+        if groups.contains(.spotRemoval) {
+            result.spots = source.spots.map { spot in
+                var copy = spot
+                copy.id = UUID()
+                return copy
+            }
+        }
         return result
     }
 }
