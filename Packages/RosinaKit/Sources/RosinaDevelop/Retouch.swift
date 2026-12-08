@@ -58,7 +58,17 @@ public enum Retouching {
         make(.skinTone, "Skin Tone", "Reduces redness for a more even skin tone."),
         make(.faceDetail, "Facial Detail", "Sharpens fine detail across the face."),
     ]
-    public static let hair: [RetouchDescriptor] = [
+    /// Automatic flyaway removal is switched off until it passes testing on
+    /// real photographs: in grainy images it mistook grain for hair. While
+    /// off, its sliders are hidden and saved values have no effect.
+    public static let automaticFlyawayRemovalEnabled = false
+
+    public static var hair: [RetouchDescriptor] {
+        automaticFlyawayRemovalEnabled
+            ? hairControls
+            : hairControls.filter { $0.id != .flyawayRemoval && $0.id != .flyawayReach }
+    }
+    private static let hairControls: [RetouchDescriptor] = [
         make(.flyawayRemoval, "Flyaway Removal", "Removes stray hairs that cross the background around the head and rebuilds the background behind them. Braids, locs and curls are left alone."),
         make(.flyawayReach, "Reach", "How far outside the hair outline to clean.", 10...100, 40),
         make(.eyebrowStrays, "Eyebrow Strays", "Removes stray hairs just outside the eyebrows."),
@@ -74,7 +84,7 @@ public enum Retouching {
         make(.subjectLight, "Subject Light", "Brightens (or darkens) the detected subject.", -100...100),
     ]
 
-    public static let all = portrait + hair + fabric + magic
+    public static let all = portrait + hairControls + fabric + magic
     private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
     public static func descriptor(_ id: RetouchID) -> RetouchDescriptor? { byID[id] }
     public static func defaultValue(_ id: RetouchID) -> Double { byID[id]?.defaultValue ?? 0 }

@@ -122,7 +122,7 @@ public enum RosinaTools {
              "Applies portrait, hair or fabric retouching strengths (0-100) to photographs, non-destructively. The user is asked to confirm first. Use modest values; natural results usually sit between 20 and 50.",
              schema(["photo_ids": photoIDs,
                      "settings": .object(["type": .string("object"), "additionalProperties": .object(["type": .string("number")]),
-                                          "description": .string("Retouch id to strength, e.g. {\"portrait.skinSmoothing\": 30, \"portrait.blemishRemoval\": 40}. Valid ids: portrait.skinSmoothing, portrait.blemishRemoval, portrait.underEye, portrait.shineReduction, portrait.eyeEnhancement, portrait.teethWhitening, portrait.lipEnhancement, portrait.skinTone, portrait.faceDetail, hair.flyawayRemoval, hair.eyebrowStrays, hair.facialHair, fabric.wrinkleReduction.")])],
+                                          "description": .string("Retouch id to strength, e.g. {\"portrait.skinSmoothing\": 30, \"portrait.blemishRemoval\": 40}. Valid ids: portrait.skinSmoothing, portrait.blemishRemoval, portrait.underEye, portrait.shineReduction, portrait.eyeEnhancement, portrait.teethWhitening, portrait.lipEnhancement, portrait.skinTone, portrait.faceDetail, hair.eyebrowStrays, hair.facialHair, fabric.wrinkleReduction.")])],
                     required: ["photo_ids", "settings"])),
         tool("create_preset", .modifies,
              "Saves a new preset from a set of adjustments. The user is asked to confirm first.",

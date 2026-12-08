@@ -79,7 +79,7 @@ let package = Package(
         .testTarget(name: "RosinaOutputTests", dependencies: ["RosinaOutput", "RosinaCatalogue"]),
 
         .testTarget(name: "RosinaDevelopTests", dependencies: ["RosinaDevelop"]),
-        .testTarget(name: "RosinaRenderTests", dependencies: ["RosinaRender"]),
+        .testTarget(name: "RosinaRenderTests", dependencies: ["RosinaRender", "RosinaDevelop"]),
         .testTarget(name: "RosinaExportTests", dependencies: ["RosinaExport", "RosinaCatalogue"]),
         .testTarget(name: "RosinaCatalogueTests", dependencies: ["RosinaCatalogue"]),
         .testTarget(name: "RosinaLibraryTests", dependencies: ["RosinaLibrary", "RosinaCatalogue"]),

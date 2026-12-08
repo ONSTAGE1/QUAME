@@ -359,11 +359,12 @@ extension RenderEngine {
         }
 
         // ---- Hair ----
-        let needsPerson = value(.flyawayRemoval) > 0 || overlay == .hairBand || overlay == .clothing
+        let flyaways = Retouching.automaticFlyawayRemovalEnabled
+        let needsPerson = (flyaways && (value(.flyawayRemoval) > 0 || overlay == .hairBand)) || overlay == .clothing
             || (value(.wrinkleReduction) > 0 && retouch[.fabricArea].isEmpty)
         let person = needsPerson ? subjectMasks.mask(.people, for: input, context: context, cacheKey: cacheKey) : nil
 
-        if let person, value(.flyawayRemoval) > 0 || overlay == .hairBand {
+        if flyaways, let person, value(.flyawayRemoval) > 0 || overlay == .hairBand {
             // Search only outside the silhouette, around the head. The body of
             // the hair is inside the silhouette and is never touched.
             let reach = retouch[.flyawayReach] / 100

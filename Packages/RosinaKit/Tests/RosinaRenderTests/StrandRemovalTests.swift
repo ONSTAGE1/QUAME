@@ -4,6 +4,7 @@ import CoreImage
 import CoreGraphics
 import ImageIO
 @testable import RosinaRender
+import RosinaDevelop
 
 /// Runs the real flyaway removal on a synthetic portrait whose clean
 /// background is known, and measures what is left of the strands.
@@ -183,6 +184,11 @@ final class StrandRemovalTests: XCTestCase {
     }
 
     func run(_ scene: Scene, name: String) throws {
+        // These describe what the rebuilt flyaway removal must achieve. The
+        // current method fails them (grain is taken for hair), which is why
+        // it is switched off in the app; they run once it is switched back on.
+        try XCTSkipUnless(Retouching.automaticFlyawayRemovalEnabled || ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_TESTS"] != nil,
+                          "automatic flyaway removal is switched off")
         let engine = RenderEngine()
         let drawn = draw(scene)
         let input = CIImage(cgImage: drawn.withStrands)
