@@ -2,7 +2,7 @@ name: Build Rosina
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
   workflow_dispatch:
 
 concurrency:
@@ -26,7 +26,8 @@ jobs:
       - name: Run the tests
         run: |
           set -o pipefail
-          swift test --package-path Packages/RosinaKit 2>&1 | tee test.log | grep -E "error:|Executed .* tests|failed" | tail -40
+          ROSINA_TEST_OUTPUT="$PWD/test-images" swift test --package-path Packages/RosinaKit 2>&1 | tee test.log \
+            | grep -E "error:|Executed .* tests|failed|^\[" | tail -60
       - name: Upload the build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -35,4 +36,5 @@ jobs:
           path: |
             build.log
             test.log
+            test-images
           retention-days: 7
