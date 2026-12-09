@@ -290,14 +290,9 @@ extension RenderEngine {
         // grain matched to the photograph so the area is not suspiciously smooth.
         let hole = backdrop.map { maximum(soft, inverted($0)) } ?? soft
         var fill = fillImage(image, mask: hole, scale: scale, radii: [120, 40, 14, 5, 2])
-        if let random = CIFilter(name: "CIRandomGenerator")?.outputImage {
+        if let grey = ImageArithmetic.uniformNoise(extent: extent) {
             // Uniform noise of width a has σ = 0.2887 a; match half the grain.
             let amplitude = 0.5 * stats.sigma / 0.2887
-            let grey = random.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            ]).cropped(to: extent)
             fill = ImageArithmetic.addScaled(fill.applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent), grey,
                                              by: amplitude, plus: -amplitude / 2)
                 .applyingFilter("CISRGBToneCurveToLinear").cropped(to: extent)

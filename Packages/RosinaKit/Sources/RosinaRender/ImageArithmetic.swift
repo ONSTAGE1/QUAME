@@ -28,6 +28,11 @@ enum ImageArithmetic {
             return s.a > 1e-6 ? vec4(s.rgb / s.a, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
         }
         """)
+    private static let noiseKernel = CIColorKernel(source: """
+        kernel vec4 rosinaNoise(__sample s) {
+            return vec4(s.a, s.a, s.a, 1.0);
+        }
+        """)
     private static let mergeKernel = CIColorKernel(source: """
         kernel vec4 rosinaMerge(__sample r, __sample g, __sample b) {
             return vec4(r.r, g.g, b.b, g.a);
@@ -53,6 +58,15 @@ enum ImageArithmetic {
     /// blurred premultiplied image into the weighted average of what was covered.
     static func opaqueAverage(_ image: CIImage) -> CIImage {
         unpremultiplyKernel?.apply(extent: image.extent, arguments: [image]) ?? image
+    }
+
+    /// Grey noise, uniform in 0...1, opaque. CIRandomGenerator's colour is
+    /// premultiplied by a random alpha, so filtering it directly divides by
+    /// values near zero (white specks); its alpha alone is uniform.
+    static func uniformNoise(extent: CGRect, offset: CGPoint = .zero) -> CIImage? {
+        guard let random = CIFilter(name: "CIRandomGenerator")?.outputImage else { return nil }
+        let shifted = random.transformed(by: CGAffineTransform(translationX: offset.x, y: offset.y))
+        return noiseKernel?.apply(extent: extent, arguments: [shifted])
     }
 
     /// Red from `r`, green from `g`, blue from `b`, alpha from `g`.

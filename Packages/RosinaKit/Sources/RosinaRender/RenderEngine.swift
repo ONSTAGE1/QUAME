@@ -350,8 +350,8 @@ public final class RenderEngine: @unchecked Sendable {
     }
 
     private func applyGrain(_ image: CIImage, amount: Double, scale: Double) -> CIImage {
-        guard amount > 0, let random = CIFilter(name: "CIRandomGenerator")?.outputImage else { return image }
         let extent = image.extent
+        guard amount > 0, let random = ImageArithmetic.uniformNoise(extent: extent.insetBy(dx: -8, dy: -8)) else { return image }
         let strength = CGFloat(amount * 0.35)
         let size = CGFloat(max(1, 1.4 * scale))
         // Grey noise centred on 0.5, which is neutral for an overlay blend.

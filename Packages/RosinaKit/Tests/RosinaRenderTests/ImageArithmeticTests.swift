@@ -29,6 +29,18 @@ final class ImageArithmeticTests: XCTestCase {
         XCTAssertEqual(pixel(ImageArithmetic.addScaled(constant(0.1, 0.1, 0.1), constant(0.3, 0.3, 0.3), by: -1))[0], -0.2, accuracy: 1e-4)
     }
 
+    func testUniformNoiseStaysInRange() throws {
+        let noise = try XCTUnwrap(ImageArithmetic.uniformNoise(extent: CGRect(x: 0, y: 0, width: 64, height: 64)))
+        var out = [Float](repeating: 0, count: 64 * 64 * 4)
+        out.withUnsafeMutableBytes {
+            context.render(noise, toBitmap: $0.baseAddress!, rowBytes: 64 * 16, bounds: noise.extent, format: .RGBAf, colorSpace: nil)
+        }
+        let reds = stride(from: 0, to: out.count, by: 4).map { out[$0] }
+        XCTAssertLessThanOrEqual(reds.max()!, 1.0001)
+        XCTAssertGreaterThanOrEqual(reds.min()!, -0.0001)
+        XCTAssertEqual(reds.reduce(0, +) / Float(reds.count), 0.5, accuracy: 0.05)
+    }
+
     func testAbsoluteDifferenceAndPack() {
         let d = pixel(ImageArithmetic.absoluteDifference(constant(0.2, 0.7, 0.5), constant(0.5, 0.2, 0.5)))
         XCTAssertEqual(d[0], 0.3, accuracy: 1e-4); XCTAssertEqual(d[1], 0.5, accuracy: 1e-4); XCTAssertEqual(d[2], 0, accuracy: 1e-4)
