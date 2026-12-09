@@ -23,6 +23,11 @@ enum ImageArithmetic {
             return vec4(r.r, g.r, b.r, 1.0);
         }
         """)
+    private static let unpremultiplyKernel = CIColorKernel(source: """
+        kernel vec4 rosinaOpaque(__sample s) {
+            return s.a > 1e-6 ? vec4(s.rgb / s.a, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
+        }
+        """)
     private static let mergeKernel = CIColorKernel(source: """
         kernel vec4 rosinaMerge(__sample r, __sample g, __sample b) {
             return vec4(r.r, g.g, b.b, g.a);
@@ -42,6 +47,12 @@ enum ImageArithmetic {
     /// The red channels of three images as red, green and blue; opaque.
     static func pack(_ r: CIImage, _ g: CIImage, _ b: CIImage) -> CIImage {
         packKernel?.apply(extent: r.extent, arguments: [r, g, b]) ?? r
+    }
+
+    /// Divides colour by coverage once and makes the result opaque: turns a
+    /// blurred premultiplied image into the weighted average of what was covered.
+    static func opaqueAverage(_ image: CIImage) -> CIImage {
+        unpremultiplyKernel?.apply(extent: image.extent, arguments: [image]) ?? image
     }
 
     /// Red from `r`, green from `g`, blue from `b`, alpha from `g`.

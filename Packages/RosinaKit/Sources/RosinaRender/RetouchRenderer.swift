@@ -116,9 +116,9 @@ extension RenderEngine {
             }
         }
         guard let stacked else { return image }
-        return stacked.applyingFilter("CIUnpremultiply").applyingFilter("CIColorMatrix", parameters: [
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-        ]).cropped(to: extent)
+        // (CIUnpremultiply followed by CIColorMatrix divided by coverage twice,
+        // brightening every fill.)
+        return ImageArithmetic.opaqueAverage(stacked).cropped(to: extent)
     }
 
     // MARK: Strand removal
@@ -170,27 +170,38 @@ extension RenderEngine {
     /// luminance noise) and the typical texture left once thin lines are
     /// removed. Medians of a downscaled copy, so hair or strands caught in the
     /// sample do not move them.
-    private func backdropStatistics(highPass: CIImage, texture: CIImage, weight: CIImage) -> (sigma: Double, texture: Double)? {
+    /// Measures, on the backdrop where `weight` is set: the grain (σ of the
+    /// luminance noise), how strongly ordinary grain shows up as "thin line"
+    /// (90th percentile of `residual`), and the typical texture left once thin
+    /// lines are removed. Percentiles of a downscaled copy, so hair or strands
+    /// caught in the sample barely move them.
+    private func backdropStatistics(highPass: CIImage, residual: CIImage, texture: CIImage, weight: CIImage)
+        -> (sigma: Double, grainLine: Double, texture: Double)? {
         let extent = highPass.extent
-        let packed = ImageArithmetic.pack(highPass, texture.cropped(to: extent), weight.cropped(to: extent))
         let reduce = min(1, 768 / max(extent.width, extent.height))
-        let small = packed.transformed(by: CGAffineTransform(scaleX: reduce, y: reduce))
-        let bounds = small.extent.integral
-        guard !bounds.isInfinite, !bounds.isNull, bounds.width >= 1, bounds.height >= 1 else { return nil }
-        let width = Int(bounds.width), height = Int(bounds.height)
-        var pixels = [Float](repeating: 0, count: width * height * 4)
-        pixels.withUnsafeMutableBytes { buffer in
-            context.render(small, toBitmap: buffer.baseAddress!, rowBytes: width * 16, bounds: bounds,
-                           format: .RGBAf, colorSpace: nil)
+        func read(_ a: CIImage, _ b: CIImage) -> [Float]? {
+            let small = ImageArithmetic.pack(a.cropped(to: extent), b.cropped(to: extent), weight.cropped(to: extent))
+                .transformed(by: CGAffineTransform(scaleX: reduce, y: reduce))
+            let bounds = small.extent.integral
+            guard !bounds.isInfinite, !bounds.isNull, bounds.width >= 1, bounds.height >= 1 else { return nil }
+            let width = Int(bounds.width), height = Int(bounds.height)
+            var pixels = [Float](repeating: 0, count: width * height * 4)
+            pixels.withUnsafeMutableBytes { buffer in
+                context.render(small, toBitmap: buffer.baseAddress!, rowBytes: width * 16, bounds: bounds,
+                               format: .RGBAf, colorSpace: nil)
+            }
+            return pixels
         }
-        var noise: [Float] = [], textures: [Float] = []
-        for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 2] > 0.5 {
-            noise.append(pixels[i]); textures.append(pixels[i + 1])
+        guard let first = read(highPass, texture), let second = read(residual, residual) else { return nil }
+        var noise: [Float] = [], textures: [Float] = [], lines: [Float] = []
+        for i in stride(from: 0, to: first.count, by: 4) where first[i + 2] > 0.5 {
+            noise.append(first[i]); textures.append(first[i + 1]); lines.append(second[i])
         }
         guard noise.count >= 64 else { return nil }
-        noise.sort(); textures.sort()
+        noise.sort(); textures.sort(); lines.sort()
         // Mean absolute deviation × 1.25 ≈ σ for Gaussian grain.
-        return (Double(noise[noise.count / 2]) * 1.25, Double(textures[textures.count / 2]))
+        return (Double(noise[noise.count / 2]) * 1.25, Double(lines[lines.count * 9 / 10]),
+                Double(textures[textures.count / 2]))
     }
 
     /// Finds thin strands (lines at most about 2 × `radius` pixels wide that are
@@ -238,11 +249,14 @@ extension RenderEngine {
         let cleaned = opening(closing(luma, radius + 1), radius + 1)
         let texture = boxBlur(absoluteDifference(cleaned, blur(cleaned, radius: 3 * scale)), radius: 4 * scale)
         let highPass = absoluteDifference(luma, blur(luma, radius: 1.5 * scale))
-        guard let stats = backdropStatistics(highPass: highPass, texture: texture, weight: thresholded(weight, at: 0.5, softness: 0.01))
+        guard let stats = backdropStatistics(highPass: highPass, residual: residual, texture: texture,
+                                             weight: thresholded(weight, at: 0.5, softness: 0.01))
         else { return (image, empty) }
 
-        // Test 1, with fainter lines accepted where the matte sees loose hair.
-        let threshold = max(0.008, (4.5 - 3 * sensitivity) * stats.sigma, 0.04 - 0.028 * sensitivity)
+        // Test 1: well above both the grain and what grain alone produces as
+        // "lines" on this photograph's backdrop. Fainter lines are accepted
+        // where the matte sees loose hair.
+        let threshold = max(0.008, (4.5 - 3 * sensitivity) * stats.sigma, (2.4 - 0.8 * sensitivity) * stats.grainLine)
         var strength = residual
         if let person {
             let partial = multiplied(thresholded(person, at: 0.04, softness: 0.02),
