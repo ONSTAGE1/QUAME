@@ -141,6 +141,20 @@ extension RenderEngine {
             .cropped(to: a.extent)
     }
 
+    /// `|a − b|`, per channel.
+    private func absoluteDifference(_ a: CIImage, _ b: CIImage) -> CIImage {
+        difference(a, b).applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: difference(b, a)])
+            .cropped(to: a.extent)
+    }
+
+    private func added(_ a: CIImage, _ b: CIImage) -> CIImage {
+        a.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: b]).cropped(to: a.extent)
+    }
+
+    private func maximum(_ a: CIImage, _ b: CIImage) -> CIImage {
+        a.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: b]).cropped(to: a.extent)
+    }
+
     /// 0 below `threshold`, rising to 1 over `softness` above it.
     private func thresholded(_ grey: CIImage, at threshold: Double, softness: Double) -> CIImage {
         let gain = CGFloat(1 / max(softness, 1e-4))
@@ -152,54 +166,138 @@ extension RenderEngine {
         ]).applyingFilter("CIColorClamp")
     }
 
+    private func boxBlur(_ image: CIImage, radius: Double) -> CIImage {
+        image.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: max(radius, 1)])
+            .cropped(to: image.extent)
+    }
+
+    /// Measures, on the backdrop where `weight` is set: the grain (σ of the
+    /// luminance noise) and the typical texture left once thin lines are
+    /// removed. Medians of a downscaled copy, so hair or strands caught in the
+    /// sample do not move them.
+    private func backdropStatistics(highPass: CIImage, texture: CIImage, weight: CIImage) -> (sigma: Double, texture: Double)? {
+        let extent = highPass.extent
+        func channel(_ grey: CIImage, _ index: Int) -> CIImage {
+            let pick = CIVector(x: 1, y: 0, z: 0, w: 0), zero = CIVector(x: 0, y: 0, z: 0, w: 0)
+            return grey.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": index == 0 ? pick : zero, "inputGVector": index == 1 ? pick : zero,
+                "inputBVector": index == 2 ? pick : zero, "inputAVector": zero,
+                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: index == 0 ? 1 : 0),
+            ])
+        }
+        let packed = added(added(channel(highPass, 0), channel(texture, 1)), channel(weight, 2))
+        let reduce = min(1, 768 / max(extent.width, extent.height))
+        let small = packed.transformed(by: CGAffineTransform(scaleX: reduce, y: reduce))
+        let bounds = small.extent.integral
+        let width = Int(bounds.width), height = Int(bounds.height)
+        guard width > 0, height > 0 else { return nil }
+        var pixels = [Float](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            context.render(small, toBitmap: buffer.baseAddress!, rowBytes: width * 16, bounds: bounds,
+                           format: .RGBAf, colorSpace: nil)
+        }
+        var noise: [Float] = [], textures: [Float] = []
+        for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 2] > 0.5 {
+            noise.append(pixels[i]); textures.append(pixels[i + 1])
+        }
+        guard noise.count >= 64 else { return nil }
+        noise.sort(); textures.sort()
+        // Mean absolute deviation × 1.25 ≈ σ for Gaussian grain.
+        return (Double(noise[noise.count / 2]) * 1.25, Double(textures[textures.count / 2]))
+    }
+
     /// Finds thin strands (lines at most about 2 × `radius` pixels wide that are
     /// darker or lighter than what is around them) inside `region`, and rebuilds
-    /// what is behind them from the surroundings. It does not blur: pixels that
-    /// are not strands are left exactly as they were.
+    /// what is behind them from the backdrop. It does not blur: pixels that are
+    /// not strands are left exactly as they were.
+    ///
+    /// A pixel is removed only when every test agrees:
+    /// 1. it is part of a thin line clearly stronger than the photograph's own
+    ///    grain (measured on the backdrop of this photograph);
+    /// 2. what is around it, with thin lines taken out, is smooth backdrop:
+    ///    braids, locs and curls stay textured, an out-of-focus backdrop does not;
+    /// 3. it continues along a line, so specks of grain or texture are ignored;
+    /// 4. when `background` is given, it is surrounded mostly by background;
+    /// 5. when `person` (a detailed matte) is given, it is outside the solid
+    ///    part of the person: the body of the hair is never touched. Where the
+    ///    matte sees partial coverage (single loose hairs) fainter lines count.
     ///
     /// - Parameters:
-    ///   - background: when given, only strands mostly surrounded by it are
-    ///     removed. This is what tells a flyaway against the backdrop from the
-    ///     edge of a braid, loc or curl, which is surrounded by hair.
     ///   - sensitivity: 0...1; higher finds fainter strands.
     /// - Returns: the retouched image and the mask of what was removed.
-    func removeStrands(_ image: CIImage, region: CIImage, background: CIImage?,
+    func removeStrands(_ image: CIImage, region: CIImage, background: CIImage?, person: CIImage? = nil,
                        sensitivity: Double, scale: Double) -> (image: CIImage, mask: CIImage) {
         let extent = image.extent
+        let empty = CIImage(color: CIColor.black).cropped(to: extent)
+        let sensitivity = min(max(sensitivity, 0), 1)
         // Measured on display-encoded brightness: the renderer works in linear
         // light, where dark strands would barely differ from a dark backdrop.
-        let luma = lumaImage(image).applyingFilter("CILinearToSRGBToneCurve")
+        let luma = lumaImage(image).applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
         let radius = max(2 * scale, 1)
-        let closing = morphology(morphology(luma, "CIMorphologyMaximum", radius: radius), "CIMorphologyMinimum", radius: radius)
-        let opening = morphology(morphology(luma, "CIMorphologyMinimum", radius: radius), "CIMorphologyMaximum", radius: radius)
-        let darkLines = difference(closing, luma)
-        let lightLines = difference(luma, opening)
-        let residual = darkLines.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: lightLines])
-            .cropped(to: extent)
-
-        let threshold = 0.04 - 0.028 * min(max(sensitivity, 0), 1)
-        var mask = multiplied(thresholded(residual, at: threshold, softness: 0.008), region)
-        if let background {
-            let around = background.clampedToExtent()
-                .applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: max(5 * scale, 2)])
-                .cropped(to: extent)
-            mask = multiplied(mask, thresholded(around, at: 0.55, softness: 0.08))
+        func closing(_ i: CIImage, _ r: Double) -> CIImage {
+            morphology(morphology(i, "CIMorphologyMaximum", radius: r), "CIMorphologyMinimum", radius: r)
         }
+        func opening(_ i: CIImage, _ r: Double) -> CIImage {
+            morphology(morphology(i, "CIMorphologyMinimum", radius: r), "CIMorphologyMaximum", radius: r)
+        }
+        let residual = maximum(difference(closing(luma, radius), luma), difference(luma, opening(luma, radius)))
+
+        // Backdrop, with the hair body and its edge excluded.
+        let backdrop = background.map { hardened(thresholded($0, at: 0.5, softness: 0.05)) }
+        let around = background.map { thresholded(boxBlur($0, radius: max(5 * scale, 2)), at: 0.55, softness: 0.08) }
+        let weight = backdrop.map { multiplied(region, $0) } ?? region
+
+        // Texture once lines are taken out (test 2).
+        let cleaned = opening(closing(luma, radius + 1), radius + 1)
+        let texture = boxBlur(absoluteDifference(cleaned, blur(cleaned, radius: 3 * scale)), radius: 4 * scale)
+        let highPass = absoluteDifference(luma, blur(luma, radius: 1.5 * scale))
+        guard let stats = backdropStatistics(highPass: highPass, texture: texture, weight: thresholded(weight, at: 0.5, softness: 0.01))
+        else { return (image, empty) }
+
+        // Test 1, with fainter lines accepted where the matte sees loose hair.
+        let threshold = max(0.008, (4.5 - 3 * sensitivity) * stats.sigma, 0.04 - 0.028 * sensitivity)
+        var strength = residual
+        if let person {
+            let partial = multiplied(thresholded(person, at: 0.04, softness: 0.02),
+                                     inverted(thresholded(person, at: 0.6, softness: 0.05)))
+            strength = added(residual, multiplied(residual, partial))
+        }
+        var candidates = multiplied(thresholded(strength, at: threshold, softness: threshold * 0.15), region)
+        candidates = multiplied(candidates, inverted(thresholded(texture, at: 5 * max(stats.texture, 1e-4), softness: max(stats.texture, 1e-4))))
+        if let around { candidates = multiplied(candidates, around) }
+        if let person {
+            let core = morphology(thresholded(person, at: 0.6, softness: 0.05), "CIMorphologyMaximum", radius: max(2 * scale, 1))
+            candidates = multiplied(candidates, inverted(core))
+        }
+
+        // Test 3: keep pixels that continue along a line in some direction.
+        let length = max(5 * scale, 3)
+        var support: CIImage?
+        for step in 0..<8 {
+            let along = candidates.clampedToExtent().applyingFilter("CIMotionBlur", parameters: [
+                kCIInputRadiusKey: length, kCIInputAngleKey: Double(step) * .pi / 8,
+            ]).cropped(to: extent)
+            support = support.map { maximum($0, along) } ?? along
+        }
+        var mask = multiplied(candidates, thresholded(support ?? empty, at: 0.55, softness: 0.1))
+
         // Cover the strand's soft edge, then feather by a fraction of a pixel.
         mask = morphology(mask, "CIMorphologyMaximum", radius: max(scale, 1))
         let soft = scaled(blur(mask, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp")
 
-        // Rebuild from the nearby background, with matching grain so the area
-        // is not suspiciously smooth.
-        var fill = fillImage(image, mask: soft, scale: scale, radii: [40, 14, 5, 2])
+        // Rebuild from the backdrop only (never from the hair beside it), with
+        // grain matched to the photograph so the area is not suspiciously smooth.
+        let hole = backdrop.map { maximum(soft, inverted($0)) } ?? soft
+        var fill = fillImage(image, mask: hole, scale: scale, radii: [120, 40, 14, 5, 2])
         if let random = CIFilter(name: "CIRandomGenerator")?.outputImage {
-            let amplitude: CGFloat = 0.018
+            let amplitude = CGFloat(0.5 * stats.sigma / 0.2887)
             let grain = random.applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: amplitude, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: amplitude, y: 0, z: 0, w: 0),
                 "inputBVector": CIVector(x: amplitude, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
                 "inputBiasVector": CIVector(x: -amplitude / 2, y: -amplitude / 2, z: -amplitude / 2, w: 0),
             ]).cropped(to: extent)
-            fill = grain.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: fill]).cropped(to: extent)
+            fill = added(grain, fill.applyingFilter("CILinearToSRGBToneCurve"))
+                .applyingFilter("CISRGBToneCurveToLinear").cropped(to: extent)
         }
         return (maskBlend(fill, over: image, mask: soft), soft)
     }
@@ -365,6 +463,19 @@ extension RenderEngine {
         let person = needsPerson ? subjectMasks.mask(.people, for: input, context: context, cacheKey: cacheKey) : nil
 
         if flyaways, let person, value(.flyawayRemoval) > 0 || overlay == .hairBand {
+            // A close-up matte around each head: there, single loose hairs are
+            // large enough for Vision to see.
+            var detailed = person
+            for face in faces {
+                let box = face.box
+                let w = Double(extent.width), h = Double(extent.height)
+                let side = max(box.width * w, box.height * h) * 2.8
+                let centre = CGPoint(x: (box.x + box.width / 2) * w, y: (1 - box.y - box.height * 0.35) * h)
+                let area = CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side)
+                if let close = subjectMasks.detailedPeopleMask(for: input, in: area, context: context, cacheKey: cacheKey) {
+                    detailed = close.composited(over: detailed).cropped(to: extent)
+                }
+            }
             // Search only outside the silhouette, around the head. The body of
             // the hair is inside the silhouette and is never touched.
             let reach = retouch[.flyawayReach] / 100
@@ -375,7 +486,7 @@ extension RenderEngine {
             }
             // Strands are removed only where they cross the backdrop: each must
             // be surrounded mostly by background, not by hair.
-            let removal = removeStrands(image, region: band, background: inverted(person),
+            let removal = removeStrands(image, region: band, background: inverted(detailed), person: detailed,
                                         sensitivity: max(value(.flyawayRemoval), 0.5), scale: scale)
             if overlay == .hairBand { overlayMask = removal.mask }
             if value(.flyawayRemoval) > 0 { image = removal.image }

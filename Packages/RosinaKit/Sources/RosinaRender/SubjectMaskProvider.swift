@@ -28,6 +28,27 @@ final class SubjectMaskProvider: @unchecked Sendable {
         return mask.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY)).cropped(to: image.extent)
     }
 
+    /// The people matte for one area of the photograph (normally around a
+    /// head), analysed at close to full resolution so single hairs, which
+    /// vanish when the whole photograph is reduced, show as partial coverage.
+    /// Returned in the photograph's coordinates, covering `area` only.
+    func detailedPeopleMask(for image: CIImage, in area: CGRect, context: CIContext, cacheKey: String?) -> CIImage? {
+        let area = area.intersection(image.extent).integral
+        guard area.width >= 32, area.height >= 32 else { return nil }
+        let key = cacheKey.map { "\($0)|people-detail|\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))" as NSString }
+        var mask = key.flatMap { cache.object(forKey: $0) }
+        if mask == nil {
+            let crop = image.cropped(to: area).transformed(by: CGAffineTransform(translationX: -area.minX, y: -area.minY))
+            mask = analyse(.people, image: crop, context: context)
+            if let key, let mask { cache.setObject(mask, forKey: key) }
+        }
+        guard let mask, mask.extent.width > 0, mask.extent.height > 0 else { return nil }
+        return mask
+            .transformed(by: CGAffineTransform(scaleX: area.width / mask.extent.width, y: area.height / mask.extent.height))
+            .transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY))
+            .cropped(to: area)
+    }
+
     private func analyse(_ kind: Kind, image: CIImage, context: CIContext) -> CIImage? {
         let longest = max(image.extent.width, image.extent.height)
         let scale = min(1, analysisSize / longest)

@@ -59,9 +59,12 @@ public enum Retouching {
         make(.faceDetail, "Facial Detail", "Sharpens fine detail across the face."),
     ]
     /// Automatic flyaway removal is switched off until it passes testing on
-    /// real photographs: in grainy images it mistook grain for hair. While
-    /// off, its sliders are hidden and saved values have no effect.
-    public static let automaticFlyawayRemovalEnabled = false
+    /// real photographs: an earlier version mistook grain for hair. While off,
+    /// its sliders are hidden and saved values have no effect. Setting the
+    /// environment variable `ROSINA_FLYAWAY=1` switches it on for testing.
+    public static var automaticFlyawayRemovalEnabled: Bool {
+        ProcessInfo.processInfo.environment["ROSINA_FLYAWAY"] == "1"
+    }
 
     public static var hair: [RetouchDescriptor] {
         automaticFlyawayRemovalEnabled
