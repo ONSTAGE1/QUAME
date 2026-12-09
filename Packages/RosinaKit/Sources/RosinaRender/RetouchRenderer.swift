@@ -263,13 +263,18 @@ extension RenderEngine {
                                      inverted(thresholded(person, at: 0.6, softness: 0.05)))
             strength = added(residual, multiplied(residual, partial))
         }
-        var candidates = multiplied(thresholded(strength, at: threshold, softness: threshold * 0.15), region)
-        candidates = multiplied(candidates, inverted(thresholded(texture, at: 5 * max(stats.texture, 1e-4), softness: max(stats.texture, 1e-4))))
-        if let around { candidates = multiplied(candidates, around) }
-        if let person {
-            let core = morphology(thresholded(person, at: 0.6, softness: 0.05), "CIMorphologyMaximum", radius: max(2 * scale, 1))
-            candidates = multiplied(candidates, inverted(core))
+        let smooth = inverted(thresholded(texture, at: 5 * max(stats.texture, 1e-4), softness: max(stats.texture, 1e-4)))
+        let core = person.map {
+            inverted(morphology(thresholded($0, at: 0.6, softness: 0.05), "CIMorphologyMaximum", radius: max(2 * scale, 1)))
         }
+        var candidates = multiplied(multiplied(thresholded(strength, at: threshold, softness: threshold * 0.15), region), smooth)
+        if let around { candidates = multiplied(candidates, around) }
+        if let core { candidates = multiplied(candidates, core) }
+        // Weaker evidence, accepted only where it continues a strand already
+        // found: tapering tips and the root running into the hair.
+        var weak = multiplied(multiplied(thresholded(strength, at: 0.5 * threshold, softness: threshold * 0.1), region), smooth)
+        if let background { weak = multiplied(weak, thresholded(boxBlur(background, radius: max(3 * scale, 2)), at: 0.3, softness: 0.08)) }
+        if let core { weak = multiplied(weak, core) }
 
         // Test 3: keep pixels that continue along a line in some direction.
         let length = max(5 * scale, 3)
@@ -281,6 +286,9 @@ extension RenderEngine {
             support = support.map { maximum($0, along) } ?? along
         }
         var mask = multiplied(candidates, thresholded(support ?? empty, at: 0.55, softness: 0.1))
+        for _ in 0..<3 {
+            mask = maximum(mask, multiplied(morphology(mask, "CIMorphologyMaximum", radius: max(2 * scale, 1)), weak))
+        }
 
         // Cover the strand's soft edge, then feather by a fraction of a pixel.
         mask = morphology(mask, "CIMorphologyMaximum", radius: max(scale, 1))
