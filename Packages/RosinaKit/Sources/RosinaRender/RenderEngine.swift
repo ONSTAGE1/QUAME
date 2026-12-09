@@ -399,12 +399,6 @@ public final class RenderEngine: @unchecked Sendable {
         let redScale = LensMath.fringeScale(settings[.fringeRedCyan])
         let blueScale = LensMath.fringeScale(settings[.fringeBlueYellow])
         if redScale != 1 || blueScale != 1 {
-            func only(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, alpha: CGFloat) -> CIImage {
-                image.applyingFilter("CIColorMatrix", parameters: [
-                    "inputRVector": CIVector(x: r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: g, z: 0, w: 0),
-                    "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
-                ])
-            }
             func scaledAboutCentre(_ channel: CIImage, _ factor: Double) -> CIImage {
                 guard factor != 1 else { return channel }
                 let transform = CGAffineTransform(translationX: extent.midX, y: extent.midY)
@@ -413,12 +407,9 @@ public final class RenderEngine: @unchecked Sendable {
                 return channel.clampedToExtent().transformed(by: transform).cropped(to: extent)
             }
             // Green stays put; red and blue are scaled slightly to line up with it.
-            let green = only(0, 1, 0, alpha: 1)
-            let red = scaledAboutCentre(only(1, 0, 0, alpha: 0), redScale)
-            let blue = scaledAboutCentre(only(0, 0, 1, alpha: 0), blueScale)
-            image = red.applyingFilter("CIAdditionCompositing", parameters: [
-                kCIInputBackgroundImageKey: blue.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: green]),
-            ]).cropped(to: extent)
+            let red = scaledAboutCentre(image, redScale)
+            let blue = scaledAboutCentre(image, blueScale)
+            image = ImageArithmetic.merge(red: red, green: image, blue: blue).cropped(to: extent)
         }
 
         let vignetting = settings[.lensVignetting]

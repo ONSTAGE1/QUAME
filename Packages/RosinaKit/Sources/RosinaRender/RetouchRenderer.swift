@@ -40,10 +40,7 @@ extension RenderEngine {
     /// this removes a band of mid-sized detail while leaving both the broad
     /// shape and the finest texture (pores, weave) untouched.
     private func bandAdjust(_ base: CIImage, plus: CIImage, minus: CIImage, amount: Double) -> CIImage {
-        let delta = scaled(minus, by: CGFloat(-amount), alpha: 0).applyingFilter("CIAdditionCompositing", parameters: [
-            kCIInputBackgroundImageKey: scaled(plus, by: CGFloat(amount), alpha: 0),
-        ])
-        return delta.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: base])
+        ImageArithmetic.addScaled(ImageArithmetic.addScaled(base, plus, by: amount), minus, by: -amount)
             .cropped(to: base.extent)
     }
 
@@ -137,18 +134,16 @@ extension RenderEngine {
 
     /// `a − b`, per channel.
     private func difference(_ a: CIImage, _ b: CIImage) -> CIImage {
-        scaled(b, by: -1, alpha: 0).applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: a])
-            .cropped(to: a.extent)
+        ImageArithmetic.addScaled(a, b, by: -1).cropped(to: a.extent)
     }
 
     /// `|a − b|`, per channel.
     private func absoluteDifference(_ a: CIImage, _ b: CIImage) -> CIImage {
-        difference(a, b).applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: difference(b, a)])
-            .cropped(to: a.extent)
+        ImageArithmetic.absoluteDifference(a, b).cropped(to: a.extent)
     }
 
     private func added(_ a: CIImage, _ b: CIImage) -> CIImage {
-        a.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: b]).cropped(to: a.extent)
+        ImageArithmetic.addScaled(a, b, by: 1).cropped(to: a.extent)
     }
 
     private func maximum(_ a: CIImage, _ b: CIImage) -> CIImage {
@@ -177,15 +172,7 @@ extension RenderEngine {
     /// sample do not move them.
     private func backdropStatistics(highPass: CIImage, texture: CIImage, weight: CIImage) -> (sigma: Double, texture: Double)? {
         let extent = highPass.extent
-        func channel(_ grey: CIImage, _ index: Int) -> CIImage {
-            let pick = CIVector(x: 1, y: 0, z: 0, w: 0), zero = CIVector(x: 0, y: 0, z: 0, w: 0)
-            return grey.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": index == 0 ? pick : zero, "inputGVector": index == 1 ? pick : zero,
-                "inputBVector": index == 2 ? pick : zero, "inputAVector": zero,
-                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: index == 0 ? 1 : 0),
-            ]).cropped(to: extent)
-        }
-        let packed = added(added(channel(highPass, 0), channel(texture, 1)), channel(weight, 2))
+        let packed = ImageArithmetic.pack(highPass, texture.cropped(to: extent), weight.cropped(to: extent))
         let reduce = min(1, 768 / max(extent.width, extent.height))
         let small = packed.transformed(by: CGAffineTransform(scaleX: reduce, y: reduce))
         let bounds = small.extent.integral
@@ -290,13 +277,15 @@ extension RenderEngine {
         let hole = backdrop.map { maximum(soft, inverted($0)) } ?? soft
         var fill = fillImage(image, mask: hole, scale: scale, radii: [120, 40, 14, 5, 2])
         if let random = CIFilter(name: "CIRandomGenerator")?.outputImage {
-            let amplitude = CGFloat(0.5 * stats.sigma / 0.2887)
-            let grain = random.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: amplitude, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: amplitude, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: amplitude, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBiasVector": CIVector(x: -amplitude / 2, y: -amplitude / 2, z: -amplitude / 2, w: 0),
+            // Uniform noise of width a has σ = 0.2887 a; match half the grain.
+            let amplitude = 0.5 * stats.sigma / 0.2887
+            let grey = random.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
             ]).cropped(to: extent)
-            fill = added(grain, fill.applyingFilter("CILinearToSRGBToneCurve"))
+            fill = ImageArithmetic.addScaled(fill.applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent), grey,
+                                             by: amplitude, plus: -amplitude / 2)
                 .applyingFilter("CISRGBToneCurveToLinear").cropped(to: extent)
         }
         return (maskBlend(fill, over: image, mask: soft), soft)
