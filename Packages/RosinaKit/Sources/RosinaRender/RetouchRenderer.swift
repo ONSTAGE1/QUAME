@@ -163,7 +163,7 @@ extension RenderEngine {
             "inputRVector": CIVector(x: gain, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: gain, y: 0, z: 0, w: 0),
             "inputBVector": CIVector(x: gain, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
             "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 1),
-        ]).applyingFilter("CIColorClamp")
+        ]).applyingFilter("CIColorClamp").cropped(to: grey.extent)   // a bias makes the extent infinite
     }
 
     private func boxBlur(_ image: CIImage, radius: Double) -> CIImage {
@@ -183,14 +183,14 @@ extension RenderEngine {
                 "inputRVector": index == 0 ? pick : zero, "inputGVector": index == 1 ? pick : zero,
                 "inputBVector": index == 2 ? pick : zero, "inputAVector": zero,
                 "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: index == 0 ? 1 : 0),
-            ])
+            ]).cropped(to: extent)
         }
         let packed = added(added(channel(highPass, 0), channel(texture, 1)), channel(weight, 2))
         let reduce = min(1, 768 / max(extent.width, extent.height))
         let small = packed.transformed(by: CGAffineTransform(scaleX: reduce, y: reduce))
         let bounds = small.extent.integral
+        guard !bounds.isInfinite, !bounds.isNull, bounds.width >= 1, bounds.height >= 1 else { return nil }
         let width = Int(bounds.width), height = Int(bounds.height)
-        guard width > 0, height > 0 else { return nil }
         var pixels = [Float](repeating: 0, count: width * height * 4)
         pixels.withUnsafeMutableBytes { buffer in
             context.render(small, toBitmap: buffer.baseAddress!, rowBytes: width * 16, bounds: bounds,
