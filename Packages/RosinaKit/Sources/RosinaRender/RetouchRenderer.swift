@@ -330,9 +330,16 @@ extension RenderEngine {
         }
 
         // Different dye: chromaticity away from the fabric's own around it.
-        let fabricColour = averaged(image, over: mask, radius: broadRadius)
-        let dye = thresholded(boxBlur(ImageArithmetic.chromaDistance(image, fabricColour), radius: max(1.5 * scale, 1)),
-                              at: 0.06, softness: 0.03)
+        // Measured twice: the second time against the fabric's colour with the
+        // first pass's prints left out, so a print does not tint its surroundings
+        // and get them protected too.
+        func differentDye(from reference: CIImage) -> CIImage {
+            thresholded(boxBlur(ImageArithmetic.chromaDistance(image, reference), radius: max(1.5 * scale, 1)),
+                        at: 0.06, softness: 0.03)
+        }
+        let firstDye = differentDye(from: averaged(image, over: mask, radius: broadRadius))
+        let plain = multiplied(mask, inverted(morphology(firstDye, "CIMorphologyMaximum", radius: max(2 * scale, 1))))
+        let dye = differentDye(from: averaged(image, over: plain, radius: broadRadius))
         // Hard edges (printed text, seams, buttons): far stronger fine-scale
         // contrast than weave or a soft fold produces.
         let edges = thresholded(boxBlur(ImageArithmetic.relativeDifference(luma, blur(luma, radius: 1.5 * scale)),
