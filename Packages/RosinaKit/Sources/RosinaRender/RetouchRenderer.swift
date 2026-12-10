@@ -308,6 +308,46 @@ extension RenderEngine {
         return (maskBlend(fill, over: image, mask: soft), soft)
     }
 
+    /// Straightens creases in clothing. A crease is shading: the same dye made
+    /// lighter or darker by the fold. So only brightness between a fine scale
+    /// (weave, stitching) and a broad one (the body's form, set by `foldSize`)
+    /// is divided out, and colour, finer detail and broad light stay.
+    ///
+    /// Averages are taken over the fabric alone (normalised convolution), so
+    /// skin, background and prints never bleed in; prints, logos and seams of a
+    /// different colour or with hard edges are left untouched.
+    func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double) -> CIImage {
+        let extent = image.extent
+        let amount = min(max(amount, 0), 1)
+        guard amount > 0 else { return image }
+        let broadRadius = (8 + 40 * min(max(foldSize, 0), 1)) * scale
+        let fineRadius = max(2.5 * scale, 1)
+        let luma = lumaImage(image).cropped(to: extent)
+
+        func averaged(_ x: CIImage, over weight: CIImage, radius: Double) -> CIImage {
+            ImageArithmetic.ratio(blur(multiplied(x, weight), radius: radius), blur(weight, radius: radius))
+                .cropped(to: extent)
+        }
+
+        // Different dye: chromaticity away from the fabric's own around it.
+        let fabricColour = averaged(image, over: mask, radius: broadRadius)
+        let dye = thresholded(boxBlur(ImageArithmetic.chromaDistance(image, fabricColour), radius: max(1.5 * scale, 1)),
+                              at: 0.06, softness: 0.03)
+        // Hard edges (printed text, seams, buttons): far stronger fine-scale
+        // contrast than weave or a soft fold produces.
+        let edges = thresholded(boxBlur(ImageArithmetic.relativeDifference(luma, blur(luma, radius: 1.5 * scale)),
+                                        radius: max(2 * scale, 1)),
+                                at: 0.3, softness: 0.1)
+        let protected = blur(morphology(maximum(dye, edges), "CIMorphologyMaximum", radius: max(2 * scale, 1)),
+                             radius: max(scale, 1))
+        let weight = multiplied(mask, inverted(protected))
+
+        let fine = averaged(luma, over: weight, radius: fineRadius)
+        let broad = averaged(luma, over: weight, radius: broadRadius)
+        let strength = scaled(weight, by: CGFloat(amount * 0.95), alpha: 1)
+        return ImageArithmetic.shadingGain(image, fine: fine, broad: broad, amount: strength).cropped(to: extent)
+    }
+
     private func colorAdjusted(_ image: CIImage, _ configure: (inout EditSettings) -> Void) -> CIImage {
         var settings = EditSettings()
         configure(&settings)
@@ -526,11 +566,8 @@ extension RenderEngine {
         }
         if overlay == .clothing { overlayMask = clothing }
         if let clothing, value(.wrinkleReduction) > 0 {
-            // Creases are mid-sized shading; weave and stitching are finer and stay.
-            let large = (6 + 30 * retouch[.foldSize] / 100) * scale
-            let flattened = bandAdjust(image, plus: blur(image, radius: large), minus: blur(image, radius: 2.5 * scale),
-                                       amount: value(.wrinkleReduction) * 0.9)
-            image = maskBlend(flattened, over: image, mask: clothing)
+            image = straightenFabric(image, mask: clothing, amount: value(.wrinkleReduction),
+                                     foldSize: retouch[.foldSize] / 100, scale: scale)
         }
 
         // ---- Magic Studio: removal ----

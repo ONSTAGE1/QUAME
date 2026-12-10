@@ -78,7 +78,7 @@ public enum Retouching {
         make(.facialHair, "Fine Facial Hair", "Fades fine hairs on the skin."),
     ]
     public static let fabric: [RetouchDescriptor] = [
-        make(.wrinkleReduction, "Wrinkle Reduction", "Flattens creases and folds while keeping weave and stitching."),
+        make(.wrinkleReduction, "Wrinkle Straightening", "Straightens creases and folds in clothing. Colour, weave, stitching, prints and seams stay as they are."),
         make(.foldSize, "Fold Size", "The size of crease to flatten: small wrinkles to broad folds.", 10...100, 40),
     ]
     public static let magic: [RetouchDescriptor] = [
