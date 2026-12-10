@@ -26,8 +26,10 @@ jobs:
       - name: Run the tests
         run: |
           set -o pipefail
-          ROSINA_TEST_OUTPUT="$PWD/test-images" swift test --package-path Packages/RosinaKit 2>&1 | tee test.log \
+          ROSINA_FLYAWAY_TESTS=1 ROSINA_TEST_OUTPUT="$PWD/test-images" swift test --package-path Packages/RosinaKit 2>&1 | tee test.log \
             | grep -E "error:|Executed .* tests|failed|^\[" | tail -60
+      - name: Build the flyaway test command
+        run: swift build -c release --package-path Packages/RosinaKit --product rosina-flyaway-test 2>&1 | grep -E "error:|Compiling|Build complete" | tail -20
       - name: Upload the build log
         if: always()
         uses: actions/upload-artifact@v4

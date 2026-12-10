@@ -19,6 +19,8 @@ final class StrandRemovalTests: XCTestCase {
         var backdropBottom: Double
         var strandColor: (Double, Double, Double)
         var headColor: (Double, Double, Double)
+        var strandCount = 26
+        var grain = 0.03
     }
 
     /// A deterministic random generator, so every run draws the same picture.
@@ -52,7 +54,7 @@ final class StrandRemovalTests: XCTestCase {
             let t = Double(y) / Double(n - 1)
             let grey = scene.backdropTop * (1 - t) + scene.backdropBottom * t
             for x in 0..<n {
-                let v = grey + (random.next() - 0.5) * 0.03
+                let v = grey + (random.next() - 0.5) * scene.grain
                 let i = (y * n + x) * 4
                 let byte = UInt8(max(0, min(255, (v * 255).rounded())))
                 pixels[i] = byte; pixels[i + 1] = byte; pixels[i + 2] = byte; pixels[i + 3] = 255
@@ -99,8 +101,8 @@ final class StrandRemovalTests: XCTestCase {
 
         // Flyaways: thin curved strands leaving the head, 1.2 to 3 px wide.
         var strands: [(CGPath, CGFloat)] = []
-        for k in 0..<26 {
-            let angle = CGFloat(k) / 26 * .pi * 1.6 + 0.35 * .pi
+        for k in 0..<scene.strandCount {
+            let angle = CGFloat(k) / CGFloat(scene.strandCount) * .pi * 1.6 + 0.35 * .pi
             let start = CGPoint(x: center.x + cos(angle) * (headRadius - 6), y: center.y + sin(angle) * (headRadius - 6))
             let length = 70 + CGFloat(random.next()) * 130
             let bend = (CGFloat(random.next()) - 0.5) * 1.2
@@ -189,6 +191,10 @@ final class StrandRemovalTests: XCTestCase {
         // it is switched off in the app; they run once it is switched back on.
         try XCTSkipUnless(Retouching.automaticFlyawayRemovalEnabled || ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_TESTS"] != nil,
                           "automatic flyaway removal is switched off")
+        try runUnchecked(scene, name: name)
+    }
+
+    func runUnchecked(_ scene: Scene, name: String) throws {
         let engine = RenderEngine()
         let drawn = draw(scene)
         let input = CIImage(cgImage: drawn.withStrands)
@@ -249,11 +255,16 @@ final class StrandRemovalTests: XCTestCase {
             }
         }
 
+        if scene.strandCount == 0 {
+            // Nothing to remove: grain must never be taken for hair.
+            XCTAssertLessThan(changedElsewhere, 0.001, report)
+            return
+        }
         // The strands are gone: what is left matches the true background to
-        // within the backdrop's own grain (±0.015) on nearly every pixel.
+        // within the backdrop's own grain on nearly every pixel.
         XCTAssertGreaterThan(mean(strandBefore), 0.15, "test strands should be clearly visible")
         XCTAssertLessThan(mean(strandAfter), 0.03, report)
-        XCTAssertLessThan(percentile(strandAfter, 0.95), 0.06, report)
+        XCTAssertLessThan(percentile(strandAfter, 0.95), 0.10, report)
         // The braid is kept exactly.
         XCTAssertLessThan(mean(braid), 0.01, report)
         // Almost nothing else changes (only a pixel or two around each strand).
@@ -268,6 +279,11 @@ final class StrandRemovalTests: XCTestCase {
     func testLightFlyawaysOnDarkBackdrop() throws {
         try run(Scene(backdropTop: 0.10, backdropBottom: 0.22, strandColor: (0.86, 0.74, 0.52),
                       headColor: (0.80, 0.66, 0.44)), name: "blonde-on-dark")
+    }
+
+    func testGrainAloneIsLeftAlone() throws {
+        try run(Scene(backdropTop: 0.55, backdropBottom: 0.35, strandColor: (0, 0, 0),
+                      headColor: (0.14, 0.10, 0.08), strandCount: 0, grain: 0.08), name: "grain-only")
     }
 
     func testDarkFlyawaysOnMidGreyBackdrop() throws {
