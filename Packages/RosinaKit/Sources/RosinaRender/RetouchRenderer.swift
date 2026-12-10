@@ -320,7 +320,7 @@ extension RenderEngine {
         let extent = image.extent
         let amount = min(max(amount, 0), 1)
         guard amount > 0 else { return image }
-        let broadRadius = (8 + 40 * min(max(foldSize, 0), 1)) * scale
+        let broadRadius = (16 + 64 * min(max(foldSize, 0), 1)) * scale
         let fineRadius = max(2.5 * scale, 1)
         let luma = lumaImage(image).cropped(to: extent)
 
@@ -343,7 +343,16 @@ extension RenderEngine {
         let weight = multiplied(mask, inverted(protected))
 
         let fine = averaged(luma, over: weight, radius: fineRadius)
-        let broad = averaged(luma, over: weight, radius: broadRadius)
+        // The smooth fabric the creases sit on: a weighted average that leaves
+        // out what differs from it (the creases themselves), refined twice. A
+        // plain average would include the crease and only soften it.
+        var broad = averaged(luma, over: weight, radius: broadRadius)
+        for _ in 0..<2 {
+            let crease = thresholded(ImageArithmetic.relativeDifference(fine, broad), at: 0.05, softness: 0.04)
+            let flat = scaled(inverted(crease), by: 0.98, alpha: 1)
+            let trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
+            broad = averaged(luma, over: trusted, radius: broadRadius)
+        }
         let strength = scaled(weight, by: CGFloat(amount * 0.95), alpha: 1)
         return ImageArithmetic.shadingGain(image, fine: fine, broad: broad, amount: strength).cropped(to: extent)
     }
