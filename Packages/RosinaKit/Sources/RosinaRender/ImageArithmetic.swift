@@ -98,8 +98,7 @@ enum ImageArithmetic {
         vec3 rosinaFabricFeature(vec3 c, float l) {
             float s = c.r + c.g + c.b;
             vec3 k = c / max(s, 1e-4);
-            float rel = s / (s + 0.1);
-            return vec3(k.r * 3.0 * rel, k.g * 3.0 * rel, log2(max(l, 1e-5)) * 0.15);
+            return vec3(k.r * 3.0, k.g * 3.0, log2(max(l, 1e-5)) * 0.15);
         }
         float rosinaFabricDistance(vec3 f, vec3 c, float i, float count) {
             return i < count ? distance(f, c) : 1e6;
@@ -118,15 +117,16 @@ enum ImageArithmetic {
         }
         """)
 
-    /// Features that tell fabrics apart: chromaticity (trusted less near black,
-    /// where it is mostly noise) and log brightness, scaled so that a fold's
+    /// Features that tell fabrics apart: chromaticity and log brightness
+    /// (measured on a denoised copy), scaled so that a fold's
     /// shading moves a pixel much less than a change of dye does. Must match
     /// `rosinaFabricFeature` in the membership kernel.
     static func fabricFeature(_ colour: SIMD3<Float>, luma: Float) -> SIMD3<Float> {
         let s = colour.x + colour.y + colour.z
         let k = colour / max(s, 1e-4)
-        let rel = s / (s + 0.1)
-        return SIMD3(k.x * 3 * rel, k.y * 3 * rel, log2(max(luma, 1e-5)) * 0.15)
+        // Chromaticity is not scaled by brightness: a fold's shadow must leave
+        // a colour's features where they are, or it would look like another dye.
+        return SIMD3(k.x * 3, k.y * 3, log2(max(luma, 1e-5)) * 0.15)
     }
 
     /// Membership (grey) of fabric `index` among up to six colour centres

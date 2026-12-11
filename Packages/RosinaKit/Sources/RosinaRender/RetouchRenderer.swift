@@ -477,15 +477,15 @@ extension RenderEngine {
             let fine = averaged(luma, over: weight, radius: fineRadius)
             // The smooth fabric the creases sit on: a weighted average that
             // leaves out what differs from it (the creases themselves), refined
-            // twice. A plain average would include the crease and only soften
+            // four times (wide creases need more). A plain average would include the crease and only soften
             // it. Creases are found on a smoother copy, so sensor noise in dark
             // fabric is not taken for them, and relative to the fabric's own
             // brightness, however dark (black cloth is a few percent of white).
             let detect = averaged(luma, over: weight, radius: detectRadius)
             var broad = averaged(luma, over: weight, radius: broadRadius)
-            for _ in 0..<2 {
+            for _ in 0..<4 {
                 let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
-                                         at: 0.06, softness: 0.05)
+                                         at: 0.05, softness: 0.04)
                 let flat = scaled(inverted(crease), by: 0.98, alpha: 1)
                 let trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
                 broad = averaged(luma, over: trusted, radius: broadRadius)
