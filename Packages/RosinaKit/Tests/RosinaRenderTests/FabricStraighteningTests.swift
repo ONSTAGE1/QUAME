@@ -41,9 +41,23 @@ final class FabricStraighteningTests: XCTestCase {
         r.insetBy(dx: inset, dy: inset).contains(CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5))
     }
 
-    /// Pixels (sRGB bytes, top-down) of the garment with or without creases,
-    /// and the garment mask.
-    func draw(creased: Bool) -> [UInt8] {
+    struct Fabric {
+        var colour: (Double, Double, Double)
+        var printColour: (Double, Double, Double)   // the striped "text"
+        var noise: Double                           // sensor noise, ± in sRGB
+    }
+
+    /// Deterministic per-pixel noise in −0.5...0.5, the same with or without creases.
+    func noise(_ x: Int, _ y: Int) -> Double {
+        var h = UInt64(x &* 73856093) ^ UInt64(y &* 19349663) ^ 0x9E3779B97F4A7C15
+        h = (h ^ (h >> 30)) &* 0xBF58476D1CE4E5B9
+        h = (h ^ (h >> 27)) &* 0x94D049BB133111EB
+        h ^= h >> 31
+        return Double(h & 0xFFFFFF) / Double(0xFFFFFF) - 0.5
+    }
+
+    /// Pixels (sRGB bytes, top-down) of the garment with or without creases.
+    func draw(_ fabric: Fabric, creased: Bool) -> [UInt8] {
         var px = [UInt8](repeating: 255, count: n * n * 4)
         for y in 0..<n {
             for x in 0..<n {
@@ -51,9 +65,10 @@ final class FabricStraighteningTests: XCTestCase {
                 if inside(garment, x, y) {
                     let weave = (x + y) % 2 == 0 ? 1.06 : 0.94
                     let s = creased ? shading(x, y) : 1
-                    rgb = (0.20 * weave * s, 0.30 * weave * s, 0.55 * weave * s)
+                    let c = fabric.colour, grain = 1 + fabric.noise * noise(x, y) / max(c.1, 0.01)
+                    rgb = (c.0 * weave * s * grain, c.1 * weave * s * grain, c.2 * weave * s * grain)
                     if inside(logo, x, y) { rgb = (0.80, 0.15, 0.15) }
-                    if inside(text, x, y), (y - Int(text.minY)) % 8 < 4 { rgb = (0.04, 0.04, 0.05) }
+                    if inside(text, x, y), (y - Int(text.minY)) % 8 < 4 { rgb = fabric.printColour }
                 }
                 let i = (y * n + x) * 4
                 px[i] = UInt8(max(0, min(255, (rgb.0 * 255).rounded())))
@@ -92,9 +107,17 @@ final class FabricStraighteningTests: XCTestCase {
         CGImageDestinationFinalize(dest)
     }
 
-    func testCreasesAreStraightenedAndEverythingElseKept() throws {
+    func testCreasesAreStraightenedOnNavy() throws {
+        try run(Fabric(colour: (0.20, 0.30, 0.55), printColour: (0.04, 0.04, 0.05), noise: 0), name: "fabric")
+    }
+
+    func testCreasesAreStraightenedOnBlack() throws {
+        try run(Fabric(colour: (0.07, 0.07, 0.08), printColour: (0.92, 0.92, 0.90), noise: 0.012), name: "fabric-black")
+    }
+
+    func run(_ fabric: Fabric, name: String) throws {
         let engine = RenderEngine()
-        let creasedPixels = draw(creased: true), pressedPixels = draw(creased: false)
+        let creasedPixels = draw(fabric, creased: true), pressedPixels = draw(fabric, creased: false)
         let creased = image(creasedPixels)
         let input = CIImage(cgImage: creased)
         // Garment mask in Core Image coordinates (origin bottom-left), slightly soft.
@@ -108,7 +131,7 @@ final class FabricStraighteningTests: XCTestCase {
         let output = try XCTUnwrap(engine.context.createCGImage(result, from: input.extent, format: .RGBA8,
                                                                colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!))
         let elapsed = Date().timeIntervalSince(started)
-        save(creased, "fabric-1-before"); save(output, "fabric-2-after"); save(image(pressedPixels), "fabric-3-truth")
+        save(creased, name + "-1-before"); save(output, name + "-2-after"); save(image(pressedPixels), name + "-3-truth")
 
         let after = bytes(output), before = creasedPixels, truth = pressedPixels
         func err(_ a: [UInt8], _ b: [UInt8], _ i: Int) -> Double {
@@ -117,7 +140,7 @@ final class FabricStraighteningTests: XCTestCase {
         var creaseBefore: [Double] = [], creaseAfter: [Double] = []
         var weaveAfter = 0.0, weaveTruth = 0.0
         var logoChange: [Double] = [], textChange: [Double] = [], outsideChange: [Double] = []
-        var chromaShift: [Double] = []
+        var sumAfter = (0.0, 0.0, 0.0), sumTruth = (0.0, 0.0, 0.0)
         for y in 0..<n {
             for x in 0..<n - 1 {
                 let i = y * n + x
@@ -128,23 +151,23 @@ final class FabricStraighteningTests: XCTestCase {
                     }
                     weaveAfter += abs(Double(after[i * 4 + 2]) - Double(after[(i + 1) * 4 + 2]))
                     weaveTruth += abs(Double(truth[i * 4 + 2]) - Double(truth[(i + 1) * 4 + 2]))
-                    func chroma(_ p: [UInt8]) -> Double {
-                        let r = Double(p[i * 4]), g = Double(p[i * 4 + 1]), b = Double(p[i * 4 + 2])
-                        return b / max(r + g + b, 1)
-                    }
-                    chromaShift.append(abs(chroma(after) - chroma(truth)))
+                    sumAfter.0 += Double(after[i * 4]); sumAfter.1 += Double(after[i * 4 + 1]); sumAfter.2 += Double(after[i * 4 + 2])
+                    sumTruth.0 += Double(truth[i * 4]); sumTruth.1 += Double(truth[i * 4 + 1]); sumTruth.2 += Double(truth[i * 4 + 2])
                 }
                 if inside(logo, x, y, inset: 2) { logoChange.append(err(after, before, i)) }
                 if inside(text, x, y, inset: 2) { textChange.append(err(after, before, i)) }
                 if !inside(garment.insetBy(dx: -4, dy: -4), x, y) { outsideChange.append(err(after, before, i)) }
             }
         }
+        let colourShift = abs(sumAfter.2 / max(sumAfter.0 + sumAfter.1 + sumAfter.2, 1)
+                              - sumTruth.2 / max(sumTruth.0 + sumTruth.1 + sumTruth.2, 1))
+        let brightnessShift = abs((sumAfter.0 + sumAfter.1 + sumAfter.2) / max(sumTruth.0 + sumTruth.1 + sumTruth.2, 1) - 1)
         func mean(_ v: [Double]) -> Double { v.reduce(0, +) / Double(max(v.count, 1)) }
         func p95(_ v: [Double]) -> Double { v.isEmpty ? 0 : v.sorted()[Int(Double(v.count - 1) * 0.95)] }
-        let summary = String(format: "[fabric] %.2fs. crease pixels %d: error vs pressed before mean %.4f p95 %.4f, after mean %.4f p95 %.4f; weave kept %.2f; logo change %.4f; text change %.4f; outside max %.4f; colour shift %.4f",
-                             elapsed, creaseBefore.count, mean(creaseBefore), p95(creaseBefore), mean(creaseAfter), p95(creaseAfter),
+        let summary = String(format: "[%@] %.2fs. crease pixels %d: error vs pressed before mean %.4f p95 %.4f, after mean %.4f p95 %.4f; weave kept %.2f; logo change %.4f; text change %.4f; outside max %.4f; colour shift %.4f; brightness shift %.3f",
+                             name, elapsed, creaseBefore.count, mean(creaseBefore), p95(creaseBefore), mean(creaseAfter), p95(creaseAfter),
                              weaveAfter / max(weaveTruth, 1), mean(logoChange), mean(textChange),
-                             outsideChange.max() ?? 0, mean(chromaShift))
+                             outsideChange.max() ?? 0, colourShift, brightnessShift)
         print(summary)
 
         XCTAssertLessThan(mean(creaseAfter), mean(creaseBefore) * 0.3, summary)
@@ -154,7 +177,8 @@ final class FabricStraighteningTests: XCTestCase {
         XCTAssertLessThan(mean(logoChange), 0.02, summary)
         XCTAssertLessThan(mean(textChange), 0.03, summary)
         XCTAssertLessThanOrEqual(outsideChange.max() ?? 0, 2.0 / 255, summary)
-        XCTAssertLessThan(mean(chromaShift), 0.01, summary)
+        XCTAssertLessThan(colourShift, 0.01, summary)
+        XCTAssertLessThan(brightnessShift, 0.06, summary)
     }
 }
 #endif

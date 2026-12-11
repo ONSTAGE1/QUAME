@@ -46,15 +46,18 @@ enum ImageArithmetic {
         """)
     private static let chromaDistanceKernel = CIColorKernel(source: """
         kernel vec4 rosinaChromaDistance(__sample a, __sample b) {
-            vec3 ca = a.rgb / max(a.r + a.g + a.b, 1e-4);
-            vec3 cb = b.rgb / max(b.r + b.g + b.b, 1e-4);
-            float d = length(ca - cb);
+            float sa = a.r + a.g + a.b, sb = b.r + b.g + b.b;
+            vec3 ca = a.rgb / max(sa, 1e-4);
+            vec3 cb = b.rgb / max(sb, 1e-4);
+            // Near black, colour ratios are mostly noise: trust them less.
+            float s = max(sa, sb);
+            float d = length(ca - cb) * s / (s + 0.1);
             return vec4(d, d, d, 1.0);
         }
         """)
     private static let relativeDifferenceKernel = CIColorKernel(source: """
-        kernel vec4 rosinaRelativeDifference(__sample a, __sample b) {
-            float d = abs(a.r - b.r) / max(b.r, 0.02);
+        kernel vec4 rosinaRelativeDifference(__sample a, __sample b, float lo) {
+            float d = abs(a.r - b.r) / max(b.r, lo);
             return vec4(d, d, d, 1.0);
         }
         """)
@@ -74,14 +77,14 @@ enum ImageArithmetic {
 
     /// Distance between the chromaticities (colour with brightness divided
     /// out) of `a` and `b`, as grey. Shading does not change it; a different
-    /// dye does.
+    /// dye does. Scaled down near black, where chromaticity is mostly noise.
     static func chromaDistance(_ a: CIImage, _ b: CIImage) -> CIImage {
         chromaDistanceKernel?.apply(extent: a.extent, arguments: [a, b]) ?? a
     }
 
-    /// `|a.r − b.r| / b.r`, as grey.
-    static func relativeDifference(_ a: CIImage, _ b: CIImage) -> CIImage {
-        relativeDifferenceKernel?.apply(extent: a.extent, arguments: [a, b]) ?? a
+    /// `|a.r − b.r| / max(b.r, floor)`, as grey.
+    static func relativeDifference(_ a: CIImage, _ b: CIImage, floor: Double = 0.02) -> CIImage {
+        relativeDifferenceKernel?.apply(extent: a.extent, arguments: [a, b, floor]) ?? a
     }
 
     /// Multiplies colour by `(fine / broad)^−amount` (brightness in the red
