@@ -107,15 +107,12 @@ enum ImageArithmetic {
         kernel vec4 rosinaFabricMembership(__sample s, __sample l, vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4, vec3 c5,
                                            float count, float index, float limit) {
             vec3 f = rosinaFabricFeature(s.rgb, l.r);
-            float d[6];
-            d[0] = rosinaFabricDistance(f, c0, 0.0, count);
-            d[1] = rosinaFabricDistance(f, c1, 1.0, count);
-            d[2] = rosinaFabricDistance(f, c2, 2.0, count);
-            d[3] = rosinaFabricDistance(f, c3, 3.0, count);
-            d[4] = rosinaFabricDistance(f, c4, 4.0, count);
-            d[5] = rosinaFabricDistance(f, c5, 5.0, count);
-            float best = 1e6; float which = -1.0;
-            for (int k = 0; k < 6; k++) { if (d[k] < best) { best = d[k]; which = float(k); } }
+            float best = rosinaFabricDistance(f, c0, 0.0, count); float which = 0.0;
+            float d = rosinaFabricDistance(f, c1, 1.0, count); if (d < best) { best = d; which = 1.0; }
+            d = rosinaFabricDistance(f, c2, 2.0, count); if (d < best) { best = d; which = 2.0; }
+            d = rosinaFabricDistance(f, c3, 3.0, count); if (d < best) { best = d; which = 3.0; }
+            d = rosinaFabricDistance(f, c4, 4.0, count); if (d < best) { best = d; which = 4.0; }
+            d = rosinaFabricDistance(f, c5, 5.0, count); if (d < best) { best = d; which = 5.0; }
             float m = (abs(which - index) < 0.5) ? 1.0 - smoothstep(limit * 0.8, limit * 1.2, best) : 0.0;
             return vec4(m, m, m, 1.0);
         }
