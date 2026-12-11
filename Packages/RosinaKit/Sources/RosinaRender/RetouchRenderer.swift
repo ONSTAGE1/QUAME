@@ -208,8 +208,11 @@ extension RenderEngine {
     /// of the garment (`mask` above 0.5), as features from
     /// `ImageArithmetic.fabricFeature`. Found by k-means on a reduced render;
     /// colours that differ only as much as folds and light make are merged.
-    /// Empty when the garment is too small to measure.
-    private func fabricColours(_ image: CIImage, luma: CIImage, mask: CIImage) -> [SIMD3<Float>] {
+    /// Empty when the garment is too small to measure. Also returns the share
+    /// of the garment that is edges (`edges` above 0.5), which tells a fine
+    /// pattern from plain or broadly patterned cloth.
+    private func fabricColours(_ image: CIImage, luma: CIImage, mask: CIImage, edges: CIImage)
+        -> (centres: [SIMD3<Float>], edgeShare: Double) {
         let extent = image.extent
         let reduce = min(1, 384 / max(extent.width, extent.height))
         func read(_ i: CIImage) -> [Float]? {
@@ -225,13 +228,17 @@ extension RenderEngine {
             return pixels
         }
         guard let colour = read(ImageArithmetic.opaqueAverage(image)),
-              let other = read(ImageArithmetic.pack(luma, mask, mask)), colour.count == other.count else { return [] }
+              let other = read(ImageArithmetic.pack(luma, mask, edges)), colour.count == other.count else { return ([], 0) }
         var points: [SIMD3<Float>] = []
+        var garment = 0, edged = 0
         for i in stride(from: 0, to: other.count, by: 4) where other[i + 1] > 0.5 {
+            garment += 1
+            if other[i + 2] >= 0.5 { edged += 1; continue }
             points.append(ImageArithmetic.fabricFeature(SIMD3(colour[i], colour[i + 1], colour[i + 2]), luma: other[i]))
         }
-        guard points.count >= 64 else { return [] }
-        return Self.clusterFabrics(points)
+        let share = Double(edged) / Double(max(garment, 1))
+        guard points.count >= 64 else { return ([], share) }
+        return (Self.clusterFabrics(points), share)
     }
 
     /// k-means (k = 8, farthest-point start), then merging of near centres and
@@ -393,7 +400,7 @@ extension RenderEngine {
         let amount = min(max(amount, 0), 1)
         guard amount > 0 else { return image }
         let broadRadius = (16 + 64 * min(max(foldSize, 0), 1)) * scale
-        let fineRadius = max(2.5 * scale, 1)
+        var fineRadius = max(2.5 * scale, 1)
         let luma = lumaImage(image).cropped(to: extent)
 
         func averaged(_ x: CIImage, over weight: CIImage, radius: Double) -> CIImage {
@@ -409,8 +416,8 @@ extension RenderEngine {
         // the edges between colours. Colours covering only a small part of the
         // garment (a logo) are not used for the estimate; a large one is left
         // as it is, a small one takes the shading of the cloth around it.
-        let denoised = blur(image, radius: max(1.5 * scale, 1))
-        let softLuma = blur(luma, radius: max(1.5 * scale, 1))
+        var denoised = blur(image, radius: max(1.5 * scale, 1))
+        var softLuma = blur(luma, radius: max(1.5 * scale, 1))
         // Edges (between colours, printed text, seams, buttons): far stronger
         // fine-scale contrast, in brightness or colour, than weave or a soft
         // fold produces. Not used for the estimate.
@@ -418,9 +425,22 @@ extension RenderEngine {
                                             radius: max(scale, 1)), at: 0.3, softness: 0.1)
         let colourEdges = thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, blur(denoised, radius: 2 * scale)),
                                               radius: max(scale, 1)), at: 0.04, softness: 0.02)
-        let edges = morphology(maximum(lumaEdges, colourEdges), "CIMorphologyMaximum", radius: max(scale, 1))
-
-        let centres = fabricColours(denoised, luma: softLuma, mask: multiplied(mask, inverted(edges)))
+        var edges = morphology(maximum(lumaEdges, colourEdges), "CIMorphologyMaximum", radius: max(scale, 1))
+        var detectRadius = max(4 * scale, 1.5)
+        var found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
+        if found.edgeShare > 0.5 {
+            // A fine pattern (pinstripes, small checks, tweed): edges almost
+            // everywhere. Treat it like weave: measure at a scale above the
+            // pattern, where it averages to one even colour.
+            let coarse = max(6 * scale, 2)
+            fineRadius = coarse
+            detectRadius = max(8 * scale, 3)
+            denoised = blur(image, radius: coarse)
+            softLuma = blur(luma, radius: coarse)
+            edges = CIImage(color: .black).cropped(to: extent)
+            found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
+        }
+        let centres = found.centres
         var members = centres.indices.compactMap {
             ImageArithmetic.fabricMembership(denoised, luma: softLuma, centres: centres, index: $0)?.cropped(to: extent)
         }
@@ -439,7 +459,7 @@ extension RenderEngine {
             // it. Creases are found on a smoother copy, so sensor noise in dark
             // fabric is not taken for them, and relative to the fabric's own
             // brightness, however dark (black cloth is a few percent of white).
-            let detect = averaged(luma, over: weight, radius: max(4 * scale, 1.5))
+            let detect = averaged(luma, over: weight, radius: detectRadius)
             var broad = averaged(luma, over: weight, radius: broadRadius)
             for _ in 0..<2 {
                 let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
@@ -461,8 +481,14 @@ extension RenderEngine {
         // prints: where little fabric is near, the gain fades to none.
         let reach = max(4 * scale, 1)
         let coverage = blur(weightSum, radius: reach)
-        let gain = ImageArithmetic.ratio(blur(gainSum, radius: reach), coverage).cropped(to: extent)
-        let strength = multiplied(scaled(coverage, by: 3, alpha: 1).applyingFilter("CIColorClamp"), mask)
+        let filled = ImageArithmetic.ratio(blur(gainSum, radius: reach), coverage).cropped(to: extent)
+        let direct = ImageArithmetic.ratio(gainSum, weightSum).cropped(to: extent)
+        // Where the cloth has its own estimate, use it as it is (no extra blur);
+        // the filled-in value only covers what has none.
+        let own = scaled(weightSum, by: 2, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
+        let gain = ImageArithmetic.addScaled(filled, ImageArithmetic.product(difference(direct, filled), own), by: 1)
+            .cropped(to: extent)
+        let strength = multiplied(scaled(maximum(coverage, weightSum), by: 3, alpha: 1).applyingFilter("CIColorClamp"), mask)
         return ImageArithmetic.applyGain(image, gain: gain, weight: strength).cropped(to: extent)
     }
 
