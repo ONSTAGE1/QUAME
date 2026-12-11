@@ -421,10 +421,11 @@ extension RenderEngine {
         // Edges (between colours, printed text, seams, buttons): far stronger
         // fine-scale contrast, in brightness or colour, than weave or a soft
         // fold produces. Not used for the estimate.
+        // Averaged over a few pixels so sensor noise in dark cloth is not edges.
         let lumaEdges = thresholded(boxBlur(ImageArithmetic.relativeDifference(luma, blur(luma, radius: 1.5 * scale)),
-                                            radius: max(scale, 1)), at: 0.3, softness: 0.1)
+                                            radius: max(2 * scale, 1)), at: 0.3, softness: 0.1)
         let colourEdges = thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, blur(denoised, radius: 2 * scale)),
-                                              radius: max(scale, 1)), at: 0.04, softness: 0.02)
+                                              radius: max(2 * scale, 1)), at: 0.04, softness: 0.02)
         var edges = morphology(maximum(lumaEdges, colourEdges), "CIMorphologyMaximum", radius: max(scale, 1))
         var detectRadius = max(4 * scale, 1.5)
         var found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
@@ -437,7 +438,14 @@ extension RenderEngine {
             detectRadius = max(8 * scale, 3)
             denoised = blur(image, radius: coarse)
             softLuma = blur(luma, radius: coarse)
-            edges = CIImage(color: .black).cropped(to: extent)
+            // Prints still stand out at this scale, as a step in brightness
+            // or colour far beyond what a fold makes.
+            let printEdges = maximum(
+                thresholded(boxBlur(ImageArithmetic.relativeDifference(softLuma, blur(softLuma, radius: coarse)),
+                                    radius: max(2 * scale, 1)), at: 0.3, softness: 0.1),
+                thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, blur(denoised, radius: coarse)),
+                                    radius: max(2 * scale, 1)), at: 0.04, softness: 0.02))
+            edges = morphology(printEdges, "CIMorphologyMaximum", radius: coarse / 2)
             found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
         }
         let centres = found.centres
