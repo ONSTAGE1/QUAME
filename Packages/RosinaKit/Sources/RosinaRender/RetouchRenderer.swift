@@ -234,13 +234,15 @@ extension RenderEngine {
         return Self.clusterFabrics(points)
     }
 
-    /// k-means (k = 3, farthest-point start), then merging of near centres and
+    /// k-means (k = 5, farthest-point start), then merging of near centres and
     /// dropping of small ones. Separate so it can be tested directly.
     static func clusterFabrics(_ points: [SIMD3<Float>]) -> [SIMD3<Float>] {
         func distance(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float { ((a - b) * (a - b)).sum().squareRoot() }
         let mean = points.reduce(SIMD3<Float>(repeating: 0), +) / Float(points.count)
         var centres = [points.min { distance($0, mean) < distance($1, mean) }!]
-        while centres.count < 3 {
+        // More centres than fabrics, so prints get centres of their own
+        // instead of pulling two fabrics into one.
+        while centres.count < 5 {
             centres.append(points.max { a, b in
                 centres.map { distance(a, $0) }.min()! < centres.map { distance(b, $0) }.min()!
             }!)
@@ -271,7 +273,7 @@ extension RenderEngine {
             }
         }
         return merged.filter { Float($0.count) >= 0.15 * Float(points.count) }
-            .sorted { $0.count > $1.count }.map(\.centre)
+            .sorted { $0.count > $1.count }.prefix(3).map(\.centre)
     }
 
     /// Finds thin strands (lines at most about 2 × `radius` pixels wide that are
