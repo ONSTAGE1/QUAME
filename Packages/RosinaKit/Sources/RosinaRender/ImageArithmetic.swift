@@ -98,43 +98,71 @@ enum ImageArithmetic {
         vec3 rosinaFabricFeature(vec3 c, float l) {
             float s = c.r + c.g + c.b;
             vec3 k = c / max(s, 1e-4);
-            float rel = s / (s + 0.1);
-            return vec3(k.r * 3.0 * rel, k.g * 3.0 * rel, log2(max(l, 1e-5)) * 0.15);
+            return vec3(k.r * 3.0, k.g * 3.0, log2(max(l, 1e-5)) * 0.15);
         }
-        kernel vec4 rosinaFabricMembership(__sample s, __sample l, vec3 c0, vec3 c1, vec3 c2, float count, float limit) {
+        float rosinaFabricDistance(vec3 f, vec3 c, float i, float count) {
+            return i < count ? distance(f, c) : 1e6;
+        }
+        kernel vec4 rosinaFabricMembership(__sample s, __sample l, vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4, vec3 c5,
+                                           float count, float index, float limit) {
             vec3 f = rosinaFabricFeature(s.rgb, l.r);
-            float d0 = distance(f, c0);
-            float d1 = count > 1.5 ? distance(f, c1) : 1e6;
-            float d2 = count > 2.5 ? distance(f, c2) : 1e6;
-            float near = 1.0 - smoothstep(limit * 0.8, limit * 1.2, min(d0, min(d1, d2)));
-            float m0 = (d0 <= d1 && d0 <= d2) ? near : 0.0;
-            float m1 = (d1 < d0 && d1 <= d2) ? near : 0.0;
-            float m2 = (d2 < d0 && d2 < d1) ? near : 0.0;
-            return vec4(m0, m1, m2, 1.0);
+            float best = rosinaFabricDistance(f, c0, 0.0, count); float which = 0.0;
+            float d = rosinaFabricDistance(f, c1, 1.0, count); if (d < best) { best = d; which = 1.0; }
+            d = rosinaFabricDistance(f, c2, 2.0, count); if (d < best) { best = d; which = 2.0; }
+            d = rosinaFabricDistance(f, c3, 3.0, count); if (d < best) { best = d; which = 3.0; }
+            d = rosinaFabricDistance(f, c4, 4.0, count); if (d < best) { best = d; which = 4.0; }
+            d = rosinaFabricDistance(f, c5, 5.0, count); if (d < best) { best = d; which = 5.0; }
+            float m = (abs(which - index) < 0.5) ? 1.0 - smoothstep(limit * 0.8, limit * 1.2, best) : 0.0;
+            return vec4(m, m, m, 1.0);
         }
         """)
 
-    /// Features that tell fabrics apart: chromaticity (trusted less near black,
-    /// where it is mostly noise) and log brightness, scaled so that a fold's
+    /// Features that tell fabrics apart: chromaticity and log brightness
+    /// (measured on a denoised copy), scaled so that a fold's
     /// shading moves a pixel much less than a change of dye does. Must match
     /// `rosinaFabricFeature` in the membership kernel.
     static func fabricFeature(_ colour: SIMD3<Float>, luma: Float) -> SIMD3<Float> {
         let s = colour.x + colour.y + colour.z
         let k = colour / max(s, 1e-4)
-        let rel = s / (s + 0.1)
-        return SIMD3(k.x * 3 * rel, k.y * 3 * rel, log2(max(luma, 1e-5)) * 0.15)
+        // Chromaticity is not scaled by brightness: a fold's shadow must leave
+        // a colour's features where they are, or it would look like another dye.
+        return SIMD3(k.x * 3, k.y * 3, log2(max(luma, 1e-5)) * 0.15)
     }
 
-    /// For up to three fabric centres (features), red, green and blue give each
-    /// pixel's membership of fabric 0, 1 and 2: 1 for the nearest fabric when it
-    /// is within `limit`, fading to 0 beyond (a print, belonging to none).
-    static func fabricMembership(_ image: CIImage, luma: CIImage, centres: [SIMD3<Float>], limit: Double = 0.4) -> CIImage? {
-        guard !centres.isEmpty else { return nil }
-        let c = (0..<3).map { centres[min($0, centres.count - 1)] }
-        let vectors = c.map { CIVector(x: CGFloat($0.x), y: CGFloat($0.y), z: CGFloat($0.z)) }
-        return fabricMembershipKernel?.apply(extent: image.extent,
-                                             arguments: [image, luma, vectors[0], vectors[1], vectors[2],
-                                                         Double(centres.count), limit])
+    /// Membership (grey) of fabric `index` among up to six colour centres
+    /// (features; fabrics and prints): 1 where that centre is the nearest and
+    /// within `limit`, fading to 0 beyond (a mixed edge pixel, belonging to none).
+    static func fabricMembership(_ image: CIImage, luma: CIImage, centres: [SIMD3<Float>], index: Int,
+                                 limit: Double = 0.4) -> CIImage? {
+        guard !centres.isEmpty, index < centres.count else { return nil }
+        let c = (0..<6).map { centres[min($0, centres.count - 1)] }
+        var arguments: [Any] = [image, luma]
+        arguments += c.map { CIVector(x: CGFloat($0.x), y: CGFloat($0.y), z: CGFloat($0.z)) }
+        arguments += [Double(min(centres.count, 6)), Double(index), limit]
+        return fabricMembershipKernel?.apply(extent: image.extent, arguments: arguments)
+    }
+
+    private static let applyGainKernel = CIColorKernel(source: """
+        kernel vec4 rosinaApplyGain(__sample s, __sample g, __sample w) {
+            float k = mix(1.0, clamp(g.r, 0.33, 3.0), clamp(w.r, 0.0, 1.0));
+            return vec4(s.rgb * k, s.a);
+        }
+        """)
+
+    private static let productKernel = CIColorKernel(source: """
+        kernel vec4 rosinaProduct(__sample a, __sample b) {
+            return vec4(a.rgb * b.r, 1.0);
+        }
+        """)
+
+    /// `a × b.r`, opaque, unclamped (gains above 1 survive).
+    static func product(_ a: CIImage, _ b: CIImage) -> CIImage {
+        productKernel?.apply(extent: a.extent, arguments: [a, b]) ?? a
+    }
+
+    /// Multiplies colour by `mix(1, gain, weight)` (grey images; red used).
+    static func applyGain(_ image: CIImage, gain: CIImage, weight: CIImage) -> CIImage {
+        applyGainKernel?.apply(extent: image.extent, arguments: [image, gain, weight]) ?? image
     }
 
     /// `a + k·b + c` per colour channel, keeping `a`'s alpha.
