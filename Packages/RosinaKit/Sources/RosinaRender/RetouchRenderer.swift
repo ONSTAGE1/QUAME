@@ -372,9 +372,13 @@ extension RenderEngine {
         let denoised = blur(image, radius: max(1.5 * scale, 1))
         let softLuma = blur(luma, radius: max(1.5 * scale, 1))
         var dye: CIImage
-        if let fabric = fabricStatistics(denoised, luma: softLuma, mask: mask) {
-            let reference = CIImage(color: CIColor(red: CGFloat(fabric.colour.0), green: CGFloat(fabric.colour.1),
-                                                   blue: CGFloat(fabric.colour.2))).cropped(to: extent)
+        // The statistics are linear light, the working space: say so, or the
+        // colour would be read as sRGB and converted.
+        if let fabric = fabricStatistics(denoised, luma: softLuma, mask: mask),
+           let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
+           let colour = CIColor(red: CGFloat(fabric.colour.0), green: CGFloat(fabric.colour.1),
+                                blue: CGFloat(fabric.colour.2), alpha: 1, colorSpace: linear) {
+            let reference = CIImage(color: colour).cropped(to: extent)
             dye = thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, reference), radius: max(1.5 * scale, 1)),
                               at: 0.06, softness: 0.03)
             // Far brighter or darker than any fold makes it: a print, not a crease.
