@@ -204,15 +204,16 @@ extension RenderEngine {
                 Double(textures[textures.count / 2]))
     }
 
-    /// The garment's fabric colours: up to six, each covering at least 4%
-    /// of the garment (`mask` above 0.5), as features from
+    /// The garment's colours, most common first (up to six). Those covering
+    /// at least 4% are fabrics (`fabricCount`); the rest are prints. Measured
+    /// over the garment (`mask` above 0.5), as features from
     /// `ImageArithmetic.fabricFeature`. Found by k-means on a reduced render;
     /// colours that differ only as much as folds and light make are merged.
     /// Empty when the garment is too small to measure. Also returns the share
     /// of the garment that is edges (`edges` above 0.5), which tells a fine
     /// pattern from plain or broadly patterned cloth.
     private func fabricColours(_ image: CIImage, luma: CIImage, mask: CIImage, edges: CIImage)
-        -> (centres: [SIMD3<Float>], edgeShare: Double) {
+        -> (centres: [SIMD3<Float>], fabricCount: Int, edgeShare: Double) {
         let extent = image.extent
         let reduce = min(1, 384 / max(extent.width, extent.height))
         func read(_ i: CIImage) -> [Float]? {
@@ -228,7 +229,7 @@ extension RenderEngine {
             return pixels
         }
         guard let colour = read(ImageArithmetic.opaqueAverage(image)),
-              let other = read(ImageArithmetic.pack(luma, mask, edges)), colour.count == other.count else { return ([], 0) }
+              let other = read(ImageArithmetic.pack(luma, mask, edges)), colour.count == other.count else { return ([], 0, 0) }
         var points: [SIMD3<Float>] = []
         var garment = 0, edged = 0
         for i in stride(from: 0, to: other.count, by: 4) where other[i + 1] > 0.5 {
@@ -237,13 +238,16 @@ extension RenderEngine {
             points.append(ImageArithmetic.fabricFeature(SIMD3(colour[i], colour[i + 1], colour[i + 2]), luma: other[i]))
         }
         let share = Double(edged) / Double(max(garment, 1))
-        guard points.count >= 64 else { return ([], share) }
-        return (Self.clusterFabrics(points), share)
+        guard points.count >= 64 else { return ([], 0, share) }
+        let clusters = Self.clusterFabrics(points)
+        let centres = clusters.prefix(6).map(\.centre)
+        let fabrics = clusters.prefix(6).filter { $0.share >= 0.04 }.count
+        return (centres, fabrics, share)
     }
 
     /// k-means (k = 8, farthest-point start), then merging of near centres and
     /// dropping of small ones. Separate so it can be tested directly.
-    static func clusterFabrics(_ points: [SIMD3<Float>]) -> [SIMD3<Float>] {
+    static func clusterFabrics(_ points: [SIMD3<Float>]) -> [(centre: SIMD3<Float>, share: Float)] {
         func distance(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float { ((a - b) * (a - b)).sum().squareRoot() }
         let mean = points.reduce(SIMD3<Float>(repeating: 0), +) / Float(points.count)
         var centres = [points.min { distance($0, mean) < distance($1, mean) }!]
@@ -279,8 +283,8 @@ extension RenderEngine {
                 merged.append((centre, count))
             }
         }
-        return merged.filter { Float($0.count) >= 0.04 * Float(points.count) }
-            .sorted { $0.count > $1.count }.prefix(6).map(\.centre)
+        return merged.sorted { $0.count > $1.count }
+            .map { ($0.centre, Float($0.count) / Float(points.count)) }
     }
 
     /// Finds thin strands (lines at most about 2 × `radius` pixels wide that are
@@ -449,7 +453,9 @@ extension RenderEngine {
             found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
         }
         let centres = found.centres
-        var members = centres.indices.compactMap {
+        // Prints keep centres of their own, so they are never the nearest
+        // match for cloth; only the fabrics (the first ones) are estimated.
+        var members = (0..<found.fabricCount).compactMap {
             ImageArithmetic.fabricMembership(denoised, luma: softLuma, centres: centres, index: $0)?.cropped(to: extent)
         }
         if members.isEmpty { members = [CIImage(color: .white).cropped(to: extent)] }

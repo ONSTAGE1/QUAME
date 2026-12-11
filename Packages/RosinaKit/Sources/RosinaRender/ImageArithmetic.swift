@@ -98,7 +98,7 @@ enum ImageArithmetic {
         vec3 rosinaFabricFeature(vec3 c, float l) {
             float s = c.r + c.g + c.b;
             vec3 k = c / max(s, 1e-4);
-            float rel = s / (s + 0.1);
+            float rel = s / (s + 0.02);
             return vec3(k.r * 3.0 * rel, k.g * 3.0 * rel, log2(max(l, 1e-5)) * 0.15);
         }
         float rosinaFabricDistance(vec3 f, vec3 c, float i, float count) {
@@ -125,13 +125,15 @@ enum ImageArithmetic {
     static func fabricFeature(_ colour: SIMD3<Float>, luma: Float) -> SIMD3<Float> {
         let s = colour.x + colour.y + colour.z
         let k = colour / max(s, 1e-4)
-        let rel = s / (s + 0.1)
+        // Only near black (a few percent of white); a fold's shadow must not
+        // change a colour's features much, or it would look like another dye.
+        let rel = s / (s + 0.02)
         return SIMD3(k.x * 3 * rel, k.y * 3 * rel, log2(max(luma, 1e-5)) * 0.15)
     }
 
-    /// Membership (grey) of fabric `index` among up to six fabric centres
-    /// (features): 1 where that fabric is the nearest and within `limit`,
-    /// fading to 0 beyond (a print or a mixed edge pixel, belonging to none).
+    /// Membership (grey) of fabric `index` among up to six colour centres
+    /// (features; fabrics and prints): 1 where that centre is the nearest and
+    /// within `limit`, fading to 0 beyond (a mixed edge pixel, belonging to none).
     static func fabricMembership(_ image: CIImage, luma: CIImage, centres: [SIMD3<Float>], index: Int,
                                  limit: Double = 0.4) -> CIImage? {
         guard !centres.isEmpty, index < centres.count else { return nil }
