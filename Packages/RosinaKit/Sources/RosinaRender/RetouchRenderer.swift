@@ -204,12 +204,14 @@ extension RenderEngine {
                 Double(textures[textures.count / 2]))
     }
 
-    /// Typical colour (median chromaticity at median brightness) and median luma of the garment (`mask` above 0.5),
-    /// measured on a reduced render. Nil when the garment is too small.
-    private func fabricStatistics(_ image: CIImage, luma: CIImage, mask: CIImage)
-        -> (colour: (Double, Double, Double), luma: Double)? {
+    /// The garment's fabrics: up to three colours, each covering at least 15%
+    /// of the garment (`mask` above 0.5), as features from
+    /// `ImageArithmetic.fabricFeature`. Found by k-means on a reduced render;
+    /// colours that differ only as much as folds and light make are merged.
+    /// Empty when the garment is too small to measure.
+    private func fabricColours(_ image: CIImage, luma: CIImage, mask: CIImage) -> [SIMD3<Float>] {
         let extent = image.extent
-        let reduce = min(1, 512 / max(extent.width, extent.height))
+        let reduce = min(1, 384 / max(extent.width, extent.height))
         func read(_ i: CIImage) -> [Float]? {
             let small = i.cropped(to: extent).transformed(by: CGAffineTransform(scaleX: reduce, y: reduce))
             let bounds = small.extent.integral
@@ -223,18 +225,55 @@ extension RenderEngine {
             return pixels
         }
         guard let colour = read(ImageArithmetic.opaqueAverage(image)),
-              let other = read(ImageArithmetic.pack(luma, mask, mask)), colour.count == other.count else { return nil }
-        var r: [Float] = [], g: [Float] = [], b: [Float] = [], l: [Float] = [], sums: [Float] = []
+              let other = read(ImageArithmetic.pack(luma, mask, mask)), colour.count == other.count else { return [] }
+        var points: [SIMD3<Float>] = []
         for i in stride(from: 0, to: other.count, by: 4) where other[i + 1] > 0.5 {
-            let sum = max(colour[i] + colour[i + 1] + colour[i + 2], 1e-6)
-            r.append(colour[i] / sum); g.append(colour[i + 1] / sum); b.append(colour[i + 2] / sum)
-            l.append(other[i]); sums.append(sum)
+            points.append(ImageArithmetic.fabricFeature(SIMD3(colour[i], colour[i + 1], colour[i + 2]), luma: other[i]))
         }
-        guard l.count >= 64 else { return nil }
-        r.sort(); g.sort(); b.sort(); l.sort(); sums.sort()
-        let m = l.count / 2, total = Double(sums[m])
-        // Chromaticity times the typical brightness: a colour as dark as the cloth.
-        return ((Double(r[m]) * total, Double(g[m]) * total, Double(b[m]) * total), Double(l[m]))
+        guard points.count >= 64 else { return [] }
+        return Self.clusterFabrics(points)
+    }
+
+    /// k-means (k = 5, farthest-point start), then merging of near centres and
+    /// dropping of small ones. Separate so it can be tested directly.
+    static func clusterFabrics(_ points: [SIMD3<Float>]) -> [SIMD3<Float>] {
+        func distance(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float { ((a - b) * (a - b)).sum().squareRoot() }
+        let mean = points.reduce(SIMD3<Float>(repeating: 0), +) / Float(points.count)
+        var centres = [points.min { distance($0, mean) < distance($1, mean) }!]
+        // More centres than fabrics, so prints get centres of their own
+        // instead of pulling two fabrics into one.
+        while centres.count < 5 {
+            centres.append(points.max { a, b in
+                centres.map { distance(a, $0) }.min()! < centres.map { distance(b, $0) }.min()!
+            }!)
+        }
+        var counts = [Int](repeating: 0, count: centres.count)
+        for _ in 0..<12 {
+            var sums = [SIMD3<Float>](repeating: SIMD3(repeating: 0), count: centres.count)
+            counts = [Int](repeating: 0, count: centres.count)
+            for p in points {
+                let k = centres.indices.min { distance(p, centres[$0]) < distance(p, centres[$1]) }!
+                sums[k] += p; counts[k] += 1
+            }
+            for k in centres.indices where counts[k] > 0 { centres[k] = sums[k] / Float(counts[k]) }
+        }
+        // Merge centres that differ only as folds and light make a single
+        // fabric differ: similar colour, and brightness within about 8×.
+        var merged: [(centre: SIMD3<Float>, count: Int)] = []
+        for (centre, count) in zip(centres, counts) where count > 0 {
+            if let j = merged.firstIndex(where: { other in
+                let dc = SIMD2(centre.x - other.centre.x, centre.y - other.centre.y)
+                return (dc * dc).sum().squareRoot() < 0.15 && abs(centre.z - other.centre.z) < 0.45
+            }) {
+                let total = merged[j].count + count
+                merged[j].centre = (merged[j].centre * Float(merged[j].count) + centre * Float(count)) / Float(total)
+                merged[j].count = total
+            } else {
+                merged.append((centre, count))
+            }
+        }
+        return merged.filter { Float($0.count) >= 0.15 * Float(points.count) }
+            .sorted { $0.count > $1.count }.prefix(3).map(\.centre)
     }
 
     /// Finds thin strands (lines at most about 2 × `radius` pixels wide that are
@@ -362,61 +401,60 @@ extension RenderEngine {
                 .cropped(to: extent)
         }
 
-        // Different dye: chromaticity away from the fabric's own around it.
-        // Measured twice: the second time against the fabric's colour with the
-        // first pass's prints left out, so a print does not tint its surroundings
-        // and get them protected too.
-        // The garment's own colour and brightness are its medians over the
-        // whole garment, so a print of any size (even one larger than the fold
-        // scale, or much brighter than black cloth) never becomes the reference.
+        // The garment may be made of more than one fabric (colour-blocked,
+        // two-tone, wide stripes). Its main colours are found over the whole
+        // garment; each is straightened on its own, with averages taken over
+        // that fabric alone, so neither bleeds into the other. A colour that
+        // covers only a small part of the garment (a logo, print or button) is
+        // not a fabric and is left untouched.
         let denoised = blur(image, radius: max(1.5 * scale, 1))
         let softLuma = blur(luma, radius: max(1.5 * scale, 1))
-        var dye: CIImage
-        // The statistics are linear light, the working space: say so, or the
-        // colour would be read as sRGB and converted.
-        if let fabric = fabricStatistics(denoised, luma: softLuma, mask: mask),
-           let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
-           let colour = CIColor(red: CGFloat(fabric.colour.0), green: CGFloat(fabric.colour.1),
-                                blue: CGFloat(fabric.colour.2), alpha: 1, colorSpace: linear) {
-            let reference = CIImage(color: colour).cropped(to: extent)
-            dye = thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, reference), radius: max(1.5 * scale, 1)),
-                              at: 0.06, softness: 0.03)
-            // Far brighter or darker than any fold makes it: a print, not a crease.
-            let level = max(fabric.luma, 1e-5)
-            let bright = thresholded(scaled(softLuma, by: CGFloat(1 / (5 * level)), alpha: 1), at: 1, softness: 0.2)
-            let dark = inverted(thresholded(scaled(softLuma, by: CGFloat(1 / (0.2 * level)), alpha: 1), at: 0.9, softness: 0.2))
-            dye = maximum(dye, maximum(bright, dark))
-        } else {
-            dye = thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, averaged(image, over: mask, radius: broadRadius)),
-                                      radius: max(1.5 * scale, 1)), at: 0.06, softness: 0.03)
-        }
         // Hard edges (printed text, seams, buttons): far stronger fine-scale
         // contrast than weave or a soft fold produces.
         let edges = thresholded(boxBlur(ImageArithmetic.relativeDifference(luma, blur(luma, radius: 1.5 * scale)),
                                         radius: max(2 * scale, 1)),
                                 at: 0.3, softness: 0.1)
-        let protected = blur(morphology(maximum(dye, edges), "CIMorphologyMaximum", radius: max(2 * scale, 1)),
-                             radius: max(scale, 1))
-        let weight = multiplied(mask, inverted(protected))
-
-        let fine = averaged(luma, over: weight, radius: fineRadius)
-        // The smooth fabric the creases sit on: a weighted average that leaves
-        // out what differs from it (the creases themselves), refined twice. A
-        // plain average would include the crease and only soften it.
-        // Creases are found on a smoother copy, so sensor noise in dark
-        // fabric is not taken for them, and relative to the fabric's own
-        // brightness, however dark (black cloth is a few percent of white).
-        let detect = averaged(luma, over: weight, radius: max(4 * scale, 1.5))
-        var broad = averaged(luma, over: weight, radius: broadRadius)
-        for _ in 0..<2 {
-            let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
-                                     at: 0.06, softness: 0.05)
-            let flat = scaled(inverted(crease), by: 0.98, alpha: 1)
-            let trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
-            broad = averaged(luma, over: trusted, radius: broadRadius)
+        let fabrics: [CIImage]
+        let centres = fabricColours(denoised, luma: softLuma, mask: mask)
+        if !centres.isEmpty, let members = ImageArithmetic.fabricMembership(denoised, luma: softLuma, centres: centres) {
+            fabrics = (0..<centres.count).map { i in
+                let vector = [CIVector(x: 1, y: 0, z: 0, w: 0), CIVector(x: 0, y: 1, z: 0, w: 0), CIVector(x: 0, y: 0, z: 1, w: 0)][i]
+                // Move this fabric's membership into every channel (grey).
+                return members.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": vector, "inputGVector": vector, "inputBVector": vector,
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+                ]).cropped(to: extent)
+            }
+        } else {
+            fabrics = [CIImage(color: .white).cropped(to: extent)]
         }
-        let strength = scaled(weight, by: CGFloat(amount * 0.95), alpha: 1)
-        return ImageArithmetic.shadingGain(image, fine: fine, broad: broad, amount: strength).cropped(to: extent)
+
+        var result = image
+        for member in fabrics {
+            let protected = blur(morphology(maximum(inverted(member), edges), "CIMorphologyMaximum", radius: max(2 * scale, 1)),
+                                 radius: max(scale, 1))
+            let weight = multiplied(mask, inverted(protected))
+
+            let fine = averaged(luma, over: weight, radius: fineRadius)
+            // The smooth fabric the creases sit on: a weighted average that
+            // leaves out what differs from it (the creases themselves), refined
+            // twice. A plain average would include the crease and only soften
+            // it. Creases are found on a smoother copy, so sensor noise in dark
+            // fabric is not taken for them, and relative to the fabric's own
+            // brightness, however dark (black cloth is a few percent of white).
+            let detect = averaged(luma, over: weight, radius: max(4 * scale, 1.5))
+            var broad = averaged(luma, over: weight, radius: broadRadius)
+            for _ in 0..<2 {
+                let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
+                                         at: 0.06, softness: 0.05)
+                let flat = scaled(inverted(crease), by: 0.98, alpha: 1)
+                let trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
+                broad = averaged(luma, over: trusted, radius: broadRadius)
+            }
+            let strength = scaled(weight, by: CGFloat(amount * 0.95), alpha: 1)
+            result = ImageArithmetic.shadingGain(result, fine: fine, broad: broad, amount: strength).cropped(to: extent)
+        }
+        return result
     }
 
     private func colorAdjusted(_ image: CIImage, _ configure: (inout EditSettings) -> Void) -> CIImage {

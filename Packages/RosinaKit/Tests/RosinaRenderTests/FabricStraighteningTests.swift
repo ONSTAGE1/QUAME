@@ -45,6 +45,7 @@ final class FabricStraighteningTests: XCTestCase {
         var colour: (Double, Double, Double)
         var printColour: (Double, Double, Double)   // the striped "text"
         var noise: Double                           // sensor noise, ± in sRGB
+        var second: (Double, Double, Double)? = nil  // right half, when two-tone
     }
 
     /// Deterministic per-pixel noise in −0.5...0.5, the same with or without creases.
@@ -65,7 +66,8 @@ final class FabricStraighteningTests: XCTestCase {
                 if inside(garment, x, y) {
                     let weave = (x + y) % 2 == 0 ? 1.06 : 0.94
                     let s = creased ? shading(x, y) : 1
-                    let c = fabric.colour, grain = 1 + fabric.noise * noise(x, y) / max(c.1, 0.01)
+                    let c = x >= Int(garment.midX) ? (fabric.second ?? fabric.colour) : fabric.colour
+                    let grain = 1 + fabric.noise * noise(x, y) / max(c.1, 0.01)
                     rgb = (c.0 * weave * s * grain, c.1 * weave * s * grain, c.2 * weave * s * grain)
                     if inside(logo, x, y) { rgb = (0.80, 0.15, 0.15) }
                     if inside(text, x, y), (y - Int(text.minY)) % 8 < 4 { rgb = fabric.printColour }
@@ -115,6 +117,16 @@ final class FabricStraighteningTests: XCTestCase {
         try run(Fabric(colour: (0.07, 0.07, 0.08), printColour: (0.92, 0.92, 0.90), noise: 0.012), name: "fabric-black")
     }
 
+    func testCreasesAreStraightenedOnTwoTone() throws {
+        try run(Fabric(colour: (0.20, 0.30, 0.55), printColour: (0.04, 0.04, 0.05), noise: 0.006,
+                       second: (0.78, 0.70, 0.56)), name: "fabric-two-tone")
+    }
+
+    func testCreasesAreStraightenedOnBlackAndWhite() throws {
+        try run(Fabric(colour: (0.07, 0.07, 0.08), printColour: (0.05, 0.05, 0.06), noise: 0.01,
+                       second: (0.88, 0.88, 0.86)), name: "fabric-black-white")
+    }
+
     func run(_ fabric: Fabric, name: String) throws {
         let engine = RenderEngine()
         let creasedPixels = draw(fabric, creased: true), pressedPixels = draw(fabric, creased: false)
@@ -145,7 +157,8 @@ final class FabricStraighteningTests: XCTestCase {
             for x in 0..<n - 1 {
                 let i = y * n + x
                 if inside(garment, x, y, inset: 12), !inside(logo.insetBy(dx: -12, dy: -12), x, y),
-                   !inside(text.insetBy(dx: -12, dy: -12), x, y) {
+                   !inside(text.insetBy(dx: -12, dy: -12), x, y),
+                   fabric.second == nil || abs(x - Int(garment.midX)) > 8 {
                     if abs(shading(x, y) - 1) > 0.05 {
                         creaseBefore.append(err(before, truth, i)); creaseAfter.append(err(after, truth, i))
                     }

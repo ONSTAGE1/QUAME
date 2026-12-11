@@ -94,6 +94,49 @@ enum ImageArithmetic {
         shadingGainKernel?.apply(extent: image.extent, arguments: [image, fine, broad, amount]) ?? image
     }
 
+    private static let fabricMembershipKernel = CIColorKernel(source: """
+        vec3 rosinaFabricFeature(vec3 c, float l) {
+            float s = c.r + c.g + c.b;
+            vec3 k = c / max(s, 1e-4);
+            float rel = s / (s + 0.1);
+            return vec3(k.r * 3.0 * rel, k.g * 3.0 * rel, log2(max(l, 1e-5)) * 0.15);
+        }
+        kernel vec4 rosinaFabricMembership(__sample s, __sample l, vec3 c0, vec3 c1, vec3 c2, float count, float limit) {
+            vec3 f = rosinaFabricFeature(s.rgb, l.r);
+            float d0 = distance(f, c0);
+            float d1 = count > 1.5 ? distance(f, c1) : 1e6;
+            float d2 = count > 2.5 ? distance(f, c2) : 1e6;
+            float near = 1.0 - smoothstep(limit * 0.8, limit * 1.2, min(d0, min(d1, d2)));
+            float m0 = (d0 <= d1 && d0 <= d2) ? near : 0.0;
+            float m1 = (d1 < d0 && d1 <= d2) ? near : 0.0;
+            float m2 = (d2 < d0 && d2 < d1) ? near : 0.0;
+            return vec4(m0, m1, m2, 1.0);
+        }
+        """)
+
+    /// Features that tell fabrics apart: chromaticity (trusted less near black,
+    /// where it is mostly noise) and log brightness, scaled so that a fold's
+    /// shading moves a pixel much less than a change of dye does. Must match
+    /// `rosinaFabricFeature` in the membership kernel.
+    static func fabricFeature(_ colour: SIMD3<Float>, luma: Float) -> SIMD3<Float> {
+        let s = colour.x + colour.y + colour.z
+        let k = colour / max(s, 1e-4)
+        let rel = s / (s + 0.1)
+        return SIMD3(k.x * 3 * rel, k.y * 3 * rel, log2(max(luma, 1e-5)) * 0.15)
+    }
+
+    /// For up to three fabric centres (features), red, green and blue give each
+    /// pixel's membership of fabric 0, 1 and 2: 1 for the nearest fabric when it
+    /// is within `limit`, fading to 0 beyond (a print, belonging to none).
+    static func fabricMembership(_ image: CIImage, luma: CIImage, centres: [SIMD3<Float>], limit: Double = 0.4) -> CIImage? {
+        guard !centres.isEmpty else { return nil }
+        let c = (0..<3).map { centres[min($0, centres.count - 1)] }
+        let vectors = c.map { CIVector(x: CGFloat($0.x), y: CGFloat($0.y), z: CGFloat($0.z)) }
+        return fabricMembershipKernel?.apply(extent: image.extent,
+                                             arguments: [image, luma, vectors[0], vectors[1], vectors[2],
+                                                         Double(centres.count), limit])
+    }
+
     /// `a + k·b + c` per colour channel, keeping `a`'s alpha.
     static func addScaled(_ a: CIImage, _ b: CIImage, by k: Double, plus c: Double = 0) -> CIImage {
         addScaledKernel?.apply(extent: a.extent, arguments: [a, b, k, c]) ?? a
