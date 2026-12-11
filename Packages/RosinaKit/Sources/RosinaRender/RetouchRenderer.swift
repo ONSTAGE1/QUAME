@@ -204,7 +204,7 @@ extension RenderEngine {
                 Double(textures[textures.count / 2]))
     }
 
-    /// Median colour and median brightness of the garment (`mask` above 0.5),
+    /// Typical colour (median chromaticity at median brightness) and median luma of the garment (`mask` above 0.5),
     /// measured on a reduced render. Nil when the garment is too small.
     private func fabricStatistics(_ image: CIImage, luma: CIImage, mask: CIImage)
         -> (colour: (Double, Double, Double), luma: Double)? {
@@ -224,16 +224,17 @@ extension RenderEngine {
         }
         guard let colour = read(ImageArithmetic.opaqueAverage(image)),
               let other = read(ImageArithmetic.pack(luma, mask, mask)), colour.count == other.count else { return nil }
-        var r: [Float] = [], g: [Float] = [], b: [Float] = [], l: [Float] = []
+        var r: [Float] = [], g: [Float] = [], b: [Float] = [], l: [Float] = [], sums: [Float] = []
         for i in stride(from: 0, to: other.count, by: 4) where other[i + 1] > 0.5 {
             let sum = max(colour[i] + colour[i + 1] + colour[i + 2], 1e-6)
             r.append(colour[i] / sum); g.append(colour[i + 1] / sum); b.append(colour[i + 2] / sum)
-            l.append(other[i])
+            l.append(other[i]); sums.append(sum)
         }
         guard l.count >= 64 else { return nil }
-        r.sort(); g.sort(); b.sort(); l.sort()
-        let m = l.count / 2
-        return ((Double(r[m]), Double(g[m]), Double(b[m])), Double(l[m]))
+        r.sort(); g.sort(); b.sort(); l.sort(); sums.sort()
+        let m = l.count / 2, total = Double(sums[m])
+        // Chromaticity times the typical brightness: a colour as dark as the cloth.
+        return ((Double(r[m]) * total, Double(g[m]) * total, Double(b[m]) * total), Double(l[m]))
     }
 
     /// Finds thin strands (lines at most about 2 × `radius` pixels wide that are
