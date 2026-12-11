@@ -434,7 +434,8 @@ extension RenderEngine {
         var edges = morphology(maximum(lumaEdges, colourEdges), "CIMorphologyMaximum", radius: max(scale, 1))
         var detectRadius = max(4 * scale, 1.5)
         var found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
-        if found.edgeShare > 0.5 {
+        let finePattern = found.edgeShare > 0.5
+        if finePattern {
             // A fine pattern (pinstripes, small checks, tweed): edges almost
             // everywhere. Treat it like weave: measure at a scale above the
             // pattern, where it averages to one even colour.
@@ -456,7 +457,7 @@ extension RenderEngine {
         let centres = found.centres
         if debug != nil {
             print(String(format: "[fabric-debug] edge share %.2f, fine pattern %@, colours %d, fabrics %d: %@",
-                         found.edgeShare, found.edgeShare > 0.5 ? "yes" : "no", centres.count, found.fabricCount,
+                         found.edgeShare, finePattern ? "yes" : "no", centres.count, found.fabricCount,
                          centres.map { String(format: "(%.2f %.2f %.2f)", $0.x, $0.y, $0.z) }.joined(separator: " ")))
             debug?("edges", edges)
         }
@@ -490,12 +491,20 @@ extension RenderEngine {
                 let trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
                 broad = averaged(luma, over: trusted, radius: broadRadius)
             }
+            // A fold darkens cloth a lot but lightens it only a little (it can
+            // only face the light better). Far brighter than the smooth fabric
+            // around it (over about 2.4×) is a print the colour test could not
+            // tell apart (light text on a fine pattern, which averages to a
+            // similar grey), so it is left as it is.
+            let brightPrint = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
+                                    at: 1.4, softness: 0.3)
+            let kept = multiplied(weight, inverted(brightPrint))
             // This fabric's crease correction as a grey gain, weighted by where
             // the fabric is.
             let gain = ImageArithmetic.shadingGain(white, fine: fine, broad: broad, amount: full)
-            let weighted = ImageArithmetic.product(gain, weight)
+            let weighted = ImageArithmetic.product(gain, kept)
             gainSum = gainSum.map { added($0, weighted) } ?? weighted
-            weightSum = weightSum.map { added($0, weight) } ?? weight
+            weightSum = weightSum.map { added($0, kept) } ?? kept
         }
         guard let gainSum, let weightSum else { return image }
         // Spread the crease field over the few pixels with no estimate of their
