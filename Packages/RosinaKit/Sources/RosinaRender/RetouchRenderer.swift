@@ -399,7 +399,8 @@ extension RenderEngine {
     /// Averages are taken over the fabric alone (normalised convolution), so
     /// skin, background and prints never bleed in; prints, logos and seams of a
     /// different colour or with hard edges are left untouched.
-    func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double) -> CIImage {
+    func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
+                          debug: ((String, CIImage) -> Void)? = nil) -> CIImage {
         let extent = image.extent
         let amount = min(max(amount, 0), 1)
         guard amount > 0 else { return image }
@@ -453,6 +454,12 @@ extension RenderEngine {
             found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
         }
         let centres = found.centres
+        if debug != nil {
+            print(String(format: "[fabric-debug] edge share %.2f, fine pattern %@, colours %d, fabrics %d: %@",
+                         found.edgeShare, found.edgeShare > 0.5 ? "yes" : "no", centres.count, found.fabricCount,
+                         centres.map { String(format: "(%.2f %.2f %.2f)", $0.x, $0.y, $0.z) }.joined(separator: " ")))
+            debug?("edges", edges)
+        }
         // Prints keep centres of their own, so they are never the nearest
         // match for cloth; only the fabrics (the first ones) are estimated.
         var members = (0..<found.fabricCount).compactMap {
@@ -464,7 +471,8 @@ extension RenderEngine {
                                           blue: CGFloat(amount * 0.95))).cropped(to: extent)
         let white = CIImage(color: .white).cropped(to: extent)
         var gainSum: CIImage?, weightSum: CIImage?
-        for member in members {
+        for (index, member) in members.enumerated() {
+            debug?("member-\(index)", member)
             let weight = multiplied(multiplied(mask, member), inverted(edges))
             let fine = averaged(luma, over: weight, radius: fineRadius)
             // The smooth fabric the creases sit on: a weighted average that
@@ -503,6 +511,9 @@ extension RenderEngine {
         let gain = ImageArithmetic.addScaled(filled, ImageArithmetic.product(difference(direct, filled), own), by: 1)
             .cropped(to: extent)
         let strength = multiplied(scaled(maximum(coverage, weightSum), by: 3, alpha: 1).applyingFilter("CIColorClamp"), mask)
+        debug?("weight", weightSum)
+        debug?("gain", scaled(gain, by: 0.5, alpha: 1))
+        debug?("strength", strength)
         return ImageArithmetic.applyGain(image, gain: gain, weight: strength).cropped(to: extent)
     }
 

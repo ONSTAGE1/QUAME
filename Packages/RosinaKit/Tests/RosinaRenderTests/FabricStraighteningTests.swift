@@ -174,7 +174,13 @@ final class FabricStraighteningTests: XCTestCase {
             .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 1.5]).cropped(to: input.extent)
 
         let started = Date()
-        let result = engine.straightenFabric(input, mask: mask, amount: 1, foldSize: 0.4, scale: 1)
+        let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let result = engine.straightenFabric(input, mask: mask, amount: 1, foldSize: 0.4, scale: 1) { label, map in
+            if let picture = engine.context.createCGImage(map.cropped(to: input.extent), from: input.extent,
+                                                          format: .RGBA8, colorSpace: sRGBSpace) {
+                self.save(picture, name + "-debug-" + label)
+            }
+        }
         let output = try XCTUnwrap(engine.context.createCGImage(result, from: input.extent, format: .RGBA8,
                                                                colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!))
         let elapsed = Date().timeIntervalSince(started)
