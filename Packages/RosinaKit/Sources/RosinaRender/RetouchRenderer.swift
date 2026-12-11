@@ -474,37 +474,46 @@ extension RenderEngine {
         var gainSum: CIImage?, weightSum: CIImage?
         for (index, member) in members.enumerated() {
             debug?("member-\(index)", member)
-            let weight = multiplied(multiplied(mask, member), inverted(edges))
-            let fine = averaged(luma, over: weight, radius: fineRadius)
+            var weight = multiplied(multiplied(mask, member), inverted(edges))
             // The smooth fabric the creases sit on: a weighted average that
             // leaves out what differs from it (the creases themselves), refined
             // four times (wide creases need more). A plain average would include the crease and only soften
             // it. Creases are found on a smoother copy, so sensor noise in dark
             // fabric is not taken for them, and relative to the fabric's own
             // brightness, however dark (black cloth is a few percent of white).
-            let detect = averaged(luma, over: weight, radius: detectRadius)
-            var broad = averaged(luma, over: weight, radius: broadRadius)
-            for _ in 0..<4 {
-                let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
-                                         at: 0.05, softness: 0.04)
-                let flat = scaled(inverted(crease), by: 0.98, alpha: 1)
-                let trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
-                broad = averaged(luma, over: trusted, radius: broadRadius)
+            func estimate(_ weight: CIImage) -> (fine: CIImage, detect: CIImage, broad: CIImage) {
+                let fine = averaged(luma, over: weight, radius: fineRadius)
+                let detect = averaged(luma, over: weight, radius: detectRadius)
+                var broad = averaged(luma, over: weight, radius: broadRadius)
+                for _ in 0..<4 {
+                    let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
+                                             at: 0.05, softness: 0.04)
+                    let flat = scaled(inverted(crease), by: 0.98, alpha: 1)
+                    let trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
+                    broad = averaged(luma, over: trusted, radius: broadRadius)
+                }
+                return (fine, detect, broad)
             }
+            var (fine, detect, broad) = estimate(weight)
             // A fold darkens cloth a lot but lightens it only a little (it can
             // only face the light better). Far brighter than the smooth fabric
             // around it (over about 2.4×) is a print the colour test could not
             // tell apart (light text on a fine pattern, which averages to a
-            // similar grey), so it is left as it is.
+            // similar grey). It is taken out, with a margin as wide as the
+            // averages so it does not brighten the cloth beside it, and the
+            // fabric measured again without it; it then takes the shading of
+            // the cloth around it, or none.
             let brightPrint = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
-                                    at: 1.4, softness: 0.3)
-            let kept = multiplied(weight, inverted(brightPrint))
+                                          at: 1.4, softness: 0.3)
+            weight = multiplied(weight, inverted(morphology(brightPrint, "CIMorphologyMaximum",
+                                                            radius: detectRadius)))
+            (fine, detect, broad) = estimate(weight)
             // This fabric's crease correction as a grey gain, weighted by where
             // the fabric is.
             let gain = ImageArithmetic.shadingGain(white, fine: fine, broad: broad, amount: full)
-            let weighted = ImageArithmetic.product(gain, kept)
+            let weighted = ImageArithmetic.product(gain, weight)
             gainSum = gainSum.map { added($0, weighted) } ?? weighted
-            weightSum = weightSum.map { added($0, kept) } ?? kept
+            weightSum = weightSum.map { added($0, weight) } ?? weight
         }
         guard let gainSum, let weightSum else { return image }
         // Spread the crease field over the few pixels with no estimate of their
