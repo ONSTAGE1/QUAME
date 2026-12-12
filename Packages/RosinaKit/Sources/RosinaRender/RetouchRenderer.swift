@@ -416,6 +416,11 @@ extension RenderEngine {
     /// different colour or with hard edges are left untouched.
     func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
                           debug: ((String, CIImage) -> Void)? = nil) -> CIImage {
+        straightenFabric(image, mask: mask, amount: amount, foldSize: foldSize, scale: scale, pass: 1, debug: debug)
+    }
+
+    private func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
+                                  pass: Int, debug: ((String, CIImage) -> Void)?) -> CIImage {
         let extent = image.extent
         let amount = min(max(amount, 0), 1)
         guard amount > 0 else { return image }
@@ -576,7 +581,17 @@ extension RenderEngine {
         debug?("weight", weightSum)
         debug?("gain", scaled(gain, by: 0.5, alpha: 1))
         debug?("strength", strength)
-        return ImageArithmetic.applyGain(image, gain: gain, weight: strength).cropped(to: extent)
+        let result = ImageArithmetic.applyGain(image, gain: gain, weight: strength).cropped(to: extent)
+        // A fine pattern or knit is measured above its own scale, which takes
+        // in a little of each crease's width too, so about a third of the
+        // crease remains. A second pass on the result straightens that; the
+        // texture is untouched either way. Its amount is squared, so a partial
+        // setting stays about as partial as on plain cloth.
+        if finePattern && pass == 1 {
+            return straightenFabric(result, mask: mask, amount: amount * amount, foldSize: foldSize, scale: scale,
+                                    pass: 2, debug: nil)
+        }
+        return result
     }
 
     private func colorAdjusted(_ image: CIImage, _ configure: (inout EditSettings) -> Void) -> CIImage {
