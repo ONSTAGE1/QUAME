@@ -416,11 +416,14 @@ extension RenderEngine {
     /// different colour or with hard edges are left untouched.
     func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
                           debug: ((String, CIImage) -> Void)? = nil) -> CIImage {
-        straightenFabric(image, mask: mask, amount: amount, foldSize: foldSize, scale: scale, pass: 1, debug: debug)
+        straightenFabric(image, mask: mask, amount: amount, foldSize: foldSize, scale: scale, pass: 1, within: nil,
+                         debug: debug)
     }
 
+    /// `within`: where an earlier pass straightened (its strength); a later
+    /// pass acts only there, so prints the first pass left alone stay so.
     private func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
-                                  pass: Int, debug: ((String, CIImage) -> Void)?) -> CIImage {
+                                  pass: Int, within: CIImage?, debug: ((String, CIImage) -> Void)?) -> CIImage {
         let extent = image.extent
         let amount = min(max(amount, 0), 1)
         guard amount > 0 else { return image }
@@ -577,7 +580,8 @@ extension RenderEngine {
         let own = scaled(weightSum, by: 2, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
         let gain = ImageArithmetic.addScaled(filled, ImageArithmetic.product(difference(direct, filled), own), by: 1)
             .cropped(to: extent)
-        let strength = multiplied(scaled(maximum(coverage, weightSum), by: 3, alpha: 1).applyingFilter("CIColorClamp"), mask)
+        var strength = multiplied(scaled(maximum(coverage, weightSum), by: 3, alpha: 1).applyingFilter("CIColorClamp"), mask)
+        if let within { strength = multiplied(strength, within) }
         debug?("weight", weightSum)
         debug?("gain", scaled(gain, by: 0.5, alpha: 1))
         debug?("strength", strength)
@@ -589,7 +593,7 @@ extension RenderEngine {
         // setting stays about as partial as on plain cloth.
         if finePattern && pass == 1 {
             return straightenFabric(result, mask: mask, amount: amount * amount, foldSize: foldSize, scale: scale,
-                                    pass: 2, debug: nil)
+                                    pass: 2, within: strength, debug: nil)
         }
         return result
     }
