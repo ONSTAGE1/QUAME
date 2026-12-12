@@ -123,6 +123,21 @@ extension RenderEngine {
 
     // MARK: Strand removal
 
+    /// The mean of a grey image's red channel over a mask (weights 0...1).
+    private func maskedMean(_ grey: CIImage, mask: CIImage) -> Double {
+        let extent = mask.extent
+        func average(_ image: CIImage) -> Float {
+            let out = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: extent)])
+            var pixel = [Float](repeating: 0, count: 4)
+            context.render(out, toBitmap: &pixel, rowBytes: 16, bounds: CGRect(origin: out.extent.origin,
+                           size: CGSize(width: 1, height: 1)), format: .RGBAf, colorSpace: nil)
+            return pixel[0]
+        }
+        let coverage = average(mask)
+        guard coverage > 1e-4 else { return 0 }
+        return Double(average(multiplied(grey, mask)) / coverage)
+    }
+
     /// A grey image whose value is the luminance.
     private func lumaImage(_ image: CIImage) -> CIImage {
         let weights = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)
@@ -481,9 +496,26 @@ extension RenderEngine {
             // it. Creases are found on a smoother copy, so sensor noise in dark
             // fabric is not taken for them, and relative to the fabric's own
             // brightness, however dark (black cloth is a few percent of white).
+            // Knitted and textured cloth (ribs, stitches, tweed flecks, corduroy
+            // wales, bouclé) has brightness texture coarser than weave. The fine
+            // scale is set just above this fabric's texture, where averaging
+            // leaves less than about 3% of it, so the texture stays as detail
+            // and is not taken for creases. Measured within this fabric only,
+            // so stripes or checks of another colour do not count as texture.
+            var fabricFine = fineRadius
+            for radius in [fineRadius] + [4.0, 6, 9, 13].map({ $0 * scale }).filter({ $0 > fineRadius }) {
+                fabricFine = radius
+                let inner = multiplied(weight, morphology(mask, "CIMorphologyMinimum", radius: 2 * radius))
+                let left = maskedMean(ImageArithmetic.relativeDifference(averaged(luma, over: weight, radius: radius),
+                                                                         averaged(luma, over: weight, radius: 2 * radius),
+                                                                         floor: 0.0005), mask: inner)
+                if left < 0.03 { break }
+            }
+            let fabricDetect = max(detectRadius, 1.6 * fabricFine)
+            if debug != nil { print(String(format: "[fabric-debug] fabric %d: texture scale %.1f", index, fabricFine)) }
             func estimate(_ weight: CIImage) -> (fine: CIImage, detect: CIImage, broad: CIImage) {
-                let fine = averaged(luma, over: weight, radius: fineRadius)
-                let detect = averaged(luma, over: weight, radius: detectRadius)
+                let fine = averaged(luma, over: weight, radius: fabricFine)
+                let detect = averaged(luma, over: weight, radius: fabricDetect)
                 var broad = averaged(luma, over: weight, radius: broadRadius)
                 for _ in 0..<4 {
                     let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
@@ -506,7 +538,7 @@ extension RenderEngine {
             let brightPrint = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
                                           at: 1.4, softness: 0.3)
             weight = multiplied(weight, inverted(morphology(brightPrint, "CIMorphologyMaximum",
-                                                            radius: detectRadius)))
+                                                            radius: fabricDetect)))
             (fine, detect, broad) = estimate(weight)
             // This fabric's crease correction as a grey gain, weighted by where
             // the fabric is.

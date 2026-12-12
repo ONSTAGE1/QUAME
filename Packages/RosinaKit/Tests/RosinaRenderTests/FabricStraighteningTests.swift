@@ -162,6 +162,49 @@ final class FabricStraighteningTests: XCTestCase {
                        }), name: "fabric-polka")
     }
 
+    /// Rib knit: raised ribs every 8 px with shadows between, and stitch rows.
+    func testCreasesAreStraightenedOnRibKnit() throws {
+        try run(Fabric(colour: (0.62, 0.58, 0.52), printColour: (0.10, 0.10, 0.12), noise: 0.006,
+                       pattern: { x, y in
+                           let rib = 0.78 + 0.22 * cos(Double(x % 8) / 8 * 2 * .pi)
+                           let row = 0.92 + 0.08 * cos(Double((y + (x / 4) % 2 * 3) % 6) / 6 * 2 * .pi)
+                           let k = rib * row
+                           return (0.62 * k, 0.58 * k, 0.52 * k)
+                       }), name: "fabric-rib-knit")
+    }
+
+    /// Chunky knit: stitches about 12 × 10 px, dark between them.
+    func testCreasesAreStraightenedOnChunkyKnit() throws {
+        try run(Fabric(colour: (0.50, 0.12, 0.16), printColour: (0.92, 0.90, 0.86), noise: 0.006,
+                       pattern: { x, y in
+                           let shift = (y / 10) % 2 * 6
+                           let u = Double((x + shift) % 12) / 12 - 0.5, v = Double(y % 10) / 10 - 0.5
+                           let k = 0.5 + 0.5 * max(0, 1 - (u * u * 3.2 + v * v * 3.2))
+                           return (0.50 * k, 0.12 * k, 0.16 * k)
+                       }), name: "fabric-chunky-knit")
+    }
+
+    /// Tweed: uneven 3 px flecks of brightness, with specks of other colours.
+    func testCreasesAreStraightenedOnTweed() throws {
+        try run(Fabric(colour: (0.30, 0.32, 0.36), printColour: (0.92, 0.92, 0.90), noise: 0.004,
+                       pattern: { x, y in
+                           let k = 1 + 0.4 * self.noise(x / 3, y / 3 + 1000)
+                           let speck = self.noise(x / 2 + 500, y / 2)
+                           if speck > 0.46 { return (0.70 * k, 0.30 * k, 0.20 * k) }
+                           if speck < -0.46 { return (0.55 * k, 0.60 * k, 0.65 * k) }
+                           return (0.30 * k, 0.32 * k, 0.36 * k)
+                       }), name: "fabric-tweed")
+    }
+
+    /// Corduroy: wales every 6 px with deep grooves.
+    func testCreasesAreStraightenedOnCorduroy() throws {
+        try run(Fabric(colour: (0.45, 0.30, 0.18), printColour: (0.92, 0.90, 0.86), noise: 0.006,
+                       pattern: { x, _ in
+                           let k = x % 6 == 0 ? 0.55 : (x % 6 == 1 || x % 6 == 5 ? 0.8 : 1.0)
+                           return (0.45 * k, 0.30 * k, 0.18 * k)
+                       }), name: "fabric-corduroy")
+    }
+
     func run(_ fabric: Fabric, name: String) throws {
         let engine = RenderEngine()
         let creasedPixels = draw(fabric, creased: true), pressedPixels = draw(fabric, creased: false)
@@ -194,6 +237,7 @@ final class FabricStraighteningTests: XCTestCase {
         var weaveAfter = 0.0, weaveTruth = 0.0
         var logoBefore: [Double] = [], logoAfter: [Double] = [], textBefore: [Double] = [], textAfter: [Double] = []
         var outsideChange: [Double] = []
+        var flatAfter: [Double] = []   // texture where there is no crease
         var sumAfter = (0.0, 0.0, 0.0), sumTruth = (0.0, 0.0, 0.0)
         for y in 0..<n {
             for x in 0..<n - 1 {
@@ -203,6 +247,8 @@ final class FabricStraighteningTests: XCTestCase {
                    fabric.second == nil || abs(x - Int(garment.midX)) > 8 {
                     if abs(shading(x, y) - 1) > 0.05 {
                         creaseBefore.append(err(before, truth, i)); creaseAfter.append(err(after, truth, i))
+                    } else if abs(shading(x, y) - 1) < 0.01 {
+                        flatAfter.append(err(after, truth, i))
                     }
                     weaveAfter += abs(Double(after[i * 4 + 2]) - Double(after[(i + 1) * 4 + 2]))
                     weaveTruth += abs(Double(truth[i * 4 + 2]) - Double(truth[(i + 1) * 4 + 2]))
@@ -219,9 +265,9 @@ final class FabricStraighteningTests: XCTestCase {
         let brightnessShift = abs((sumAfter.0 + sumAfter.1 + sumAfter.2) / max(sumTruth.0 + sumTruth.1 + sumTruth.2, 1) - 1)
         func mean(_ v: [Double]) -> Double { v.reduce(0, +) / Double(max(v.count, 1)) }
         func p95(_ v: [Double]) -> Double { v.isEmpty ? 0 : v.sorted()[Int(Double(v.count - 1) * 0.95)] }
-        let summary = String(format: "[%@] %.2fs. crease pixels %d: error vs pressed before mean %.4f p95 %.4f, after mean %.4f p95 %.4f; weave kept %.2f; logo error %.4f → %.4f; text error %.4f → %.4f; outside max %.4f; colour shift %.4f; brightness shift %.3f",
+        let summary = String(format: "[%@] %.2fs. crease pixels %d: error vs pressed before mean %.4f p95 %.4f, after mean %.4f p95 %.4f; weave kept %.2f; uncreased error %.4f; logo error %.4f → %.4f; text error %.4f → %.4f; outside max %.4f; colour shift %.4f; brightness shift %.3f",
                              name, elapsed, creaseBefore.count, mean(creaseBefore), p95(creaseBefore), mean(creaseAfter), p95(creaseAfter),
-                             weaveAfter / max(weaveTruth, 1), mean(logoBefore), mean(logoAfter), mean(textBefore), mean(textAfter),
+                             weaveAfter / max(weaveTruth, 1), mean(flatAfter), mean(logoBefore), mean(logoAfter), mean(textBefore), mean(textAfter),
                              outsideChange.max() ?? 0, colourShift, brightnessShift)
         print(summary)
 
@@ -229,6 +275,8 @@ final class FabricStraighteningTests: XCTestCase {
         XCTAssertLessThan(p95(creaseAfter), p95(creaseBefore) * 0.4, summary)
         XCTAssertGreaterThan(weaveAfter / max(weaveTruth, 1), 0.8, summary)
         XCTAssertLessThan(weaveAfter / max(weaveTruth, 1), 1.25, summary)
+        // Texture (knit, tweed, ribs) is kept where there was nothing to straighten.
+        XCTAssertLessThan(mean(flatAfter), 0.02, summary)
         // Prints are never made worse (a large one may simply be left as it is).
         XCTAssertLessThan(mean(logoAfter), mean(logoBefore) + 0.01, summary)
         XCTAssertLessThan(mean(textAfter), mean(textBefore) + 0.01, summary)
