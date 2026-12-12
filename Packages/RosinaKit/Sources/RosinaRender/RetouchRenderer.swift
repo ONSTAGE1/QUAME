@@ -449,12 +449,20 @@ extension RenderEngine {
         var edges = morphology(maximum(lumaEdges, colourEdges), "CIMorphologyMaximum", radius: max(scale, 1))
         var detectRadius = max(4 * scale, 1.5)
         var found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
-        let finePattern = found.edgeShare > 0.5
+        // Knits, ribs, corduroy and tweed: brightness edges (the shadows
+        // between stitches) over much of the cloth with no change of colour.
+        let shadowShare = maskedMean(multiplied(lumaEdges, inverted(colourEdges)), mask: mask)
+        let finePattern = found.edgeShare > 0.5 || shadowShare > 0.2
+        let linearSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        var texture: CIImage?
         if finePattern {
-            // A fine pattern (pinstripes, small checks, tweed): edges almost
-            // everywhere. Treat it like weave: measure at a scale above the
-            // pattern, where it averages to one even colour.
+            // A fine pattern or texture (pinstripes, small checks, tweed, knit):
+            // edges almost everywhere. Treat it like weave: measure at a scale
+            // above the pattern, where it averages to one even colour.
             let coarse = max(6 * scale, 2)
+            // Local contrast of the pattern, relative to its brightness.
+            texture = blur(ImageArithmetic.relativeDifference(luma, blur(luma, radius: coarse), floor: 0.0005),
+                           radius: coarse)
             fineRadius = coarse
             detectRadius = max(8 * scale, 3)
             denoised = blur(image, radius: coarse)
@@ -471,8 +479,8 @@ extension RenderEngine {
         }
         let centres = found.centres
         if debug != nil {
-            print(String(format: "[fabric-debug] edge share %.2f, fine pattern %@, colours %d, fabrics %d: %@",
-                         found.edgeShare, finePattern ? "yes" : "no", centres.count, found.fabricCount,
+            print(String(format: "[fabric-debug] edge share %.2f, shadow share %.2f, fine pattern %@, colours %d, fabrics %d: %@",
+                         found.edgeShare, shadowShare, finePattern ? "yes" : "no", centres.count, found.fabricCount,
                          centres.map { String(format: "(%.2f %.2f %.2f)", $0.x, $0.y, $0.z) }.joined(separator: " ")))
             debug?("edges", edges)
         }
@@ -496,23 +504,23 @@ extension RenderEngine {
             // it. Creases are found on a smoother copy, so sensor noise in dark
             // fabric is not taken for them, and relative to the fabric's own
             // brightness, however dark (black cloth is a few percent of white).
-            // Knitted and textured cloth (ribs, stitches, tweed flecks, corduroy
-            // wales, bouclé) has brightness texture coarser than weave. The fine
-            // scale is set just above this fabric's texture, where averaging
-            // leaves less than about 3% of it, so the texture stays as detail
-            // and is not taken for creases. Measured within this fabric only,
-            // so stripes or checks of another colour do not count as texture.
-            var fabricFine = fineRadius
-            for radius in [fineRadius] + [4.0, 6, 9, 13].map({ $0 * scale }).filter({ $0 > fineRadius }) {
-                fabricFine = radius
-                let inner = multiplied(weight, morphology(mask, "CIMorphologyMinimum", radius: 2 * radius))
-                let left = maskedMean(ImageArithmetic.relativeDifference(averaged(luma, over: weight, radius: radius),
-                                                                         averaged(luma, over: weight, radius: 2 * radius),
-                                                                         floor: 0.0005), mask: inner)
-                if left < 0.03 { break }
+            let fabricFine = fineRadius, fabricDetect = detectRadius
+            if let texture {
+                // In a fine pattern or knit, a print has a contrast of its own:
+                // plain ink is flatter than the knit, text far busier. A fold
+                // changes light and shade, not this ratio, so a contrast far
+                // (over about 2×) from this fabric's usual is a print, and it
+                // is left out with a margin as wide as the averages.
+                let usual = max(maskedMean(texture, mask: weight), 1e-4)
+                let level = CIImage(color: CIColor(red: CGFloat(usual), green: CGFloat(usual), blue: CGFloat(usual),
+                                                   alpha: 1, colorSpace: linearSpace)!).cropped(to: extent)
+                let busier = thresholded(ImageArithmetic.relativeDifference(texture, level, floor: 1e-4),
+                                         at: 1.0, softness: 0.25)
+                let flatter = thresholded(ImageArithmetic.relativeDifference(level, texture, floor: 1e-4),
+                                          at: 1.0, softness: 0.25)
+                weight = multiplied(weight, inverted(morphology(maximum(busier, flatter), "CIMorphologyMaximum",
+                                                                radius: fabricDetect)))
             }
-            let fabricDetect = max(detectRadius, 1.6 * fabricFine)
-            if debug != nil { print(String(format: "[fabric-debug] fabric %d: texture scale %.1f", index, fabricFine)) }
             func estimate(_ weight: CIImage) -> (fine: CIImage, detect: CIImage, broad: CIImage) {
                 let fine = averaged(luma, over: weight, radius: fabricFine)
                 let detect = averaged(luma, over: weight, radius: fabricDetect)
