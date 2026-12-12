@@ -227,7 +227,7 @@ extension RenderEngine {
     /// Empty when the garment is too small to measure. Also returns the share
     /// of the garment that is edges (`edges` above 0.5), which tells a fine
     /// pattern from plain or broadly patterned cloth.
-    private func fabricColours(_ image: CIImage, luma: CIImage, mask: CIImage, edges: CIImage)
+    private func fabricColours(_ image: CIImage, luma: CIImage, mask: CIImage, edges: CIImage, fabricShare: Float = 0.04)
         -> (centres: [SIMD3<Float>], fabricCount: Int, edgeShare: Double) {
         let extent = image.extent
         let reduce = min(1, 384 / max(extent.width, extent.height))
@@ -256,7 +256,7 @@ extension RenderEngine {
         guard points.count >= 64 else { return ([], 0, share) }
         let clusters = Self.clusterFabrics(points)
         let centres = clusters.prefix(6).map(\.centre)
-        let fabrics = clusters.prefix(6).filter { $0.share >= 0.04 }.count
+        let fabrics = clusters.prefix(6).filter { $0.share >= fabricShare }.count
         return (centres, fabrics, share)
     }
 
@@ -486,7 +486,9 @@ extension RenderEngine {
                 thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, blur(denoised, radius: coarse)),
                                     radius: max(2 * scale, 1)), at: 0.04, softness: 0.02))
             edges = morphology(printEdges, "CIMorphologyMaximum", radius: coarse / 2)
-            found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
+            // At this scale a print's own rows or letters blur into a patch
+            // that can look like cloth, so a fabric must cover more (8%).
+            found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges, fabricShare: 0.08)
         }
         let centres = found.centres
         if debug != nil {
