@@ -123,6 +123,21 @@ extension RenderEngine {
 
     // MARK: Strand removal
 
+    /// The mean of a grey image's red channel over a mask (weights 0...1).
+    private func maskedMean(_ grey: CIImage, mask: CIImage) -> Double {
+        let extent = mask.extent
+        func average(_ image: CIImage) -> Float {
+            let out = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: extent)])
+            var pixel = [Float](repeating: 0, count: 4)
+            context.render(out, toBitmap: &pixel, rowBytes: 16, bounds: CGRect(origin: out.extent.origin,
+                           size: CGSize(width: 1, height: 1)), format: .RGBAf, colorSpace: nil)
+            return pixel[0]
+        }
+        let coverage = average(mask)
+        guard coverage > 1e-4 else { return 0 }
+        return Double(average(multiplied(grey, mask)) / coverage)
+    }
+
     /// A grey image whose value is the luminance.
     private func lumaImage(_ image: CIImage) -> CIImage {
         let weights = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)
@@ -212,7 +227,7 @@ extension RenderEngine {
     /// Empty when the garment is too small to measure. Also returns the share
     /// of the garment that is edges (`edges` above 0.5), which tells a fine
     /// pattern from plain or broadly patterned cloth.
-    private func fabricColours(_ image: CIImage, luma: CIImage, mask: CIImage, edges: CIImage)
+    private func fabricColours(_ image: CIImage, luma: CIImage, mask: CIImage, edges: CIImage, fabricShare: Float = 0.04)
         -> (centres: [SIMD3<Float>], fabricCount: Int, edgeShare: Double) {
         let extent = image.extent
         let reduce = min(1, 384 / max(extent.width, extent.height))
@@ -241,7 +256,7 @@ extension RenderEngine {
         guard points.count >= 64 else { return ([], 0, share) }
         let clusters = Self.clusterFabrics(points)
         let centres = clusters.prefix(6).map(\.centre)
-        let fabrics = clusters.prefix(6).filter { $0.share >= 0.04 }.count
+        let fabrics = clusters.prefix(6).filter { $0.share >= fabricShare }.count
         return (centres, fabrics, share)
     }
 
@@ -401,6 +416,14 @@ extension RenderEngine {
     /// different colour or with hard edges are left untouched.
     func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
                           debug: ((String, CIImage) -> Void)? = nil) -> CIImage {
+        straightenFabric(image, mask: mask, amount: amount, foldSize: foldSize, scale: scale, pass: 1, within: nil,
+                         debug: debug)
+    }
+
+    /// `within`: where an earlier pass straightened (its strength); a later
+    /// pass acts only there, so prints the first pass left alone stay so.
+    private func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
+                                  pass: Int, within: CIImage?, debug: ((String, CIImage) -> Void)?) -> CIImage {
         let extent = image.extent
         let amount = min(max(amount, 0), 1)
         guard amount > 0 else { return image }
@@ -434,12 +457,23 @@ extension RenderEngine {
         var edges = morphology(maximum(lumaEdges, colourEdges), "CIMorphologyMaximum", radius: max(scale, 1))
         var detectRadius = max(4 * scale, 1.5)
         var found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
-        let finePattern = found.edgeShare > 0.5
+        // Knits, ribs, corduroy and tweed: brightness edges (the shadows
+        // between stitches) over much of the cloth with no change of colour.
+        let shadowShare = maskedMean(multiplied(lumaEdges, inverted(colourEdges)), mask: mask)
+        // A cloth of a single colour with edges over a quarter of it is
+        // textured too (deep stitch shadows in a chunky knit also read as a
+        // change of colour, being nearly black).
+        let finePattern = found.edgeShare > 0.5 || shadowShare > 0.2 || (found.edgeShare > 0.25 && found.fabricCount == 1)
+        let linearSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        var texture: CIImage?
         if finePattern {
-            // A fine pattern (pinstripes, small checks, tweed): edges almost
-            // everywhere. Treat it like weave: measure at a scale above the
-            // pattern, where it averages to one even colour.
+            // A fine pattern or texture (pinstripes, small checks, tweed, knit):
+            // edges almost everywhere. Treat it like weave: measure at a scale
+            // above the pattern, where it averages to one even colour.
             let coarse = max(6 * scale, 2)
+            // Local contrast of the pattern, relative to its brightness.
+            texture = blur(ImageArithmetic.relativeDifference(luma, blur(luma, radius: coarse), floor: 0.0005),
+                           radius: coarse)
             fineRadius = coarse
             detectRadius = max(8 * scale, 3)
             denoised = blur(image, radius: coarse)
@@ -452,12 +486,14 @@ extension RenderEngine {
                 thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, blur(denoised, radius: coarse)),
                                     radius: max(2 * scale, 1)), at: 0.04, softness: 0.02))
             edges = morphology(printEdges, "CIMorphologyMaximum", radius: coarse / 2)
-            found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges)
+            // At this scale a print's own rows or letters blur into a patch
+            // that can look like cloth, so a fabric must cover more (8%).
+            found = fabricColours(denoised, luma: softLuma, mask: mask, edges: edges, fabricShare: 0.08)
         }
         let centres = found.centres
         if debug != nil {
-            print(String(format: "[fabric-debug] edge share %.2f, fine pattern %@, colours %d, fabrics %d: %@",
-                         found.edgeShare, finePattern ? "yes" : "no", centres.count, found.fabricCount,
+            print(String(format: "[fabric-debug] edge share %.2f, shadow share %.2f, fine pattern %@, colours %d, fabrics %d: %@",
+                         found.edgeShare, shadowShare, finePattern ? "yes" : "no", centres.count, found.fabricCount,
                          centres.map { String(format: "(%.2f %.2f %.2f)", $0.x, $0.y, $0.z) }.joined(separator: " ")))
             debug?("edges", edges)
         }
@@ -481,9 +517,27 @@ extension RenderEngine {
             // it. Creases are found on a smoother copy, so sensor noise in dark
             // fabric is not taken for them, and relative to the fabric's own
             // brightness, however dark (black cloth is a few percent of white).
+            let fabricFine = fineRadius, fabricDetect = detectRadius
+            if let texture {
+                // In a fine pattern or knit, a print has a contrast of its own:
+                // plain ink is flatter than the knit, text far busier. A fold
+                // changes light and shade, not this ratio, so a contrast far
+                // (over about 2×) from this fabric's usual is a print, and it
+                // is left out with a margin as wide as the averages, so it keeps
+                // nearly all of its own shading.
+                let usual = max(maskedMean(texture, mask: weight), 1e-4)
+                let level = CIImage(color: CIColor(red: CGFloat(usual), green: CGFloat(usual), blue: CGFloat(usual),
+                                                   alpha: 1, colorSpace: linearSpace)!).cropped(to: extent)
+                let busier = thresholded(ImageArithmetic.relativeDifference(texture, level, floor: 1e-4),
+                                         at: 1.0, softness: 0.25)
+                let flatter = thresholded(ImageArithmetic.relativeDifference(level, texture, floor: 1e-4),
+                                          at: 1.0, softness: 0.25)
+                weight = multiplied(weight, inverted(morphology(maximum(busier, flatter), "CIMorphologyMaximum",
+                                                                radius: fabricDetect + fabricFine)))
+            }
             func estimate(_ weight: CIImage) -> (fine: CIImage, detect: CIImage, broad: CIImage) {
-                let fine = averaged(luma, over: weight, radius: fineRadius)
-                let detect = averaged(luma, over: weight, radius: detectRadius)
+                let fine = averaged(luma, over: weight, radius: fabricFine)
+                let detect = averaged(luma, over: weight, radius: fabricDetect)
                 var broad = averaged(luma, over: weight, radius: broadRadius)
                 for _ in 0..<4 {
                     let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
@@ -506,7 +560,7 @@ extension RenderEngine {
             let brightPrint = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
                                           at: 1.4, softness: 0.3)
             weight = multiplied(weight, inverted(morphology(brightPrint, "CIMorphologyMaximum",
-                                                            radius: detectRadius)))
+                                                            radius: fabricDetect)))
             (fine, detect, broad) = estimate(weight)
             // This fabric's crease correction as a grey gain, weighted by where
             // the fabric is.
@@ -528,11 +582,22 @@ extension RenderEngine {
         let own = scaled(weightSum, by: 2, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
         let gain = ImageArithmetic.addScaled(filled, ImageArithmetic.product(difference(direct, filled), own), by: 1)
             .cropped(to: extent)
-        let strength = multiplied(scaled(maximum(coverage, weightSum), by: 3, alpha: 1).applyingFilter("CIColorClamp"), mask)
+        var strength = multiplied(scaled(maximum(coverage, weightSum), by: 3, alpha: 1).applyingFilter("CIColorClamp"), mask)
+        if let within { strength = multiplied(strength, within) }
         debug?("weight", weightSum)
         debug?("gain", scaled(gain, by: 0.5, alpha: 1))
         debug?("strength", strength)
-        return ImageArithmetic.applyGain(image, gain: gain, weight: strength).cropped(to: extent)
+        let result = ImageArithmetic.applyGain(image, gain: gain, weight: strength).cropped(to: extent)
+        // A fine pattern or knit is measured above its own scale, which takes
+        // in a little of each crease's width too, so about a third of the
+        // crease remains. A second pass on the result straightens that; the
+        // texture is untouched either way. Its amount is squared, so a partial
+        // setting stays about as partial as on plain cloth.
+        if finePattern && pass == 1 {
+            return straightenFabric(result, mask: mask, amount: amount * amount, foldSize: foldSize, scale: scale,
+                                    pass: 2, within: strength, debug: nil)
+        }
+        return result
     }
 
     private func colorAdjusted(_ image: CIImage, _ configure: (inout EditSettings) -> Void) -> CIImage {
