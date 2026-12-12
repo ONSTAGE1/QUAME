@@ -452,7 +452,10 @@ extension RenderEngine {
         // Knits, ribs, corduroy and tweed: brightness edges (the shadows
         // between stitches) over much of the cloth with no change of colour.
         let shadowShare = maskedMean(multiplied(lumaEdges, inverted(colourEdges)), mask: mask)
-        let finePattern = found.edgeShare > 0.5 || shadowShare > 0.2
+        // A cloth of a single colour with edges over a quarter of it is
+        // textured too (deep stitch shadows in a chunky knit also read as a
+        // change of colour, being nearly black).
+        let finePattern = found.edgeShare > 0.5 || shadowShare > 0.2 || (found.edgeShare > 0.25 && found.fabricCount == 1)
         let linearSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
         var texture: CIImage?
         if finePattern {
@@ -510,7 +513,8 @@ extension RenderEngine {
                 // plain ink is flatter than the knit, text far busier. A fold
                 // changes light and shade, not this ratio, so a contrast far
                 // (over about 2×) from this fabric's usual is a print, and it
-                // is left out with a margin as wide as the averages.
+                // is left out with a margin as wide as the averages, so it keeps
+                // nearly all of its own shading.
                 let usual = max(maskedMean(texture, mask: weight), 1e-4)
                 let level = CIImage(color: CIColor(red: CGFloat(usual), green: CGFloat(usual), blue: CGFloat(usual),
                                                    alpha: 1, colorSpace: linearSpace)!).cropped(to: extent)
@@ -519,7 +523,7 @@ extension RenderEngine {
                 let flatter = thresholded(ImageArithmetic.relativeDifference(level, texture, floor: 1e-4),
                                           at: 1.0, softness: 0.25)
                 weight = multiplied(weight, inverted(morphology(maximum(busier, flatter), "CIMorphologyMaximum",
-                                                                radius: fabricDetect)))
+                                                                radius: fabricDetect + fabricFine)))
             }
             func estimate(_ weight: CIImage) -> (fine: CIImage, detect: CIImage, broad: CIImage) {
                 let fine = averaged(luma, over: weight, radius: fabricFine)
