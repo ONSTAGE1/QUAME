@@ -2,6 +2,7 @@
 import Foundation
 import CoreImage
 import CoreGraphics
+import ImageIO
 import RosinaDevelop
 
 /// Which retouching mask to show as a tinted overlay.
@@ -362,6 +363,21 @@ extension RenderEngine {
         var frizz = multiplied(multiplied(multiplied(multiplied(multiplied(foreground, inverted(solid)), region),
                                                      nearBackdrop), outside), openAround)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            let band = multiplied(multiplied(opened, inverted(core)), region)
+            print(String(format: "[frizz-debug] mat: band %.5f ×porous %.5f ×outside %.5f ×near %.5f mat %.5f",
+                         maskedMean(band, mask: all), maskedMean(multiplied(band, porous), mask: all),
+                         maskedMean(multiplied(band, outside), mask: all), maskedMean(multiplied(band, nearBackdrop), mask: all),
+                         maskedMean(mat, mask: all)))
+            if let dir = ProcessInfo.processInfo.environment["ROSINA_FRIZZ_DUMP"] {
+                for (name, img) in [("foreground", foreground), ("opened", opened), ("porous", porous), ("mat", mat), ("solid", solid)] {
+                    if let cg = context.createCGImage(img, from: extent) {
+                        let url = URL(fileURLWithPath: dir).appendingPathComponent("frizz-\(name).png")
+                        if let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) {
+                            CGImageDestinationAddImage(dest, cg, nil); CGImageDestinationFinalize(dest)
+                        }
+                    }
+                }
+            }
             let base = multiplied(multiplied(foreground, inverted(solid)), region)
             print(String(format: "[frizz-debug] seeds: base %.5f ×near %.5f ×outside %.5f ×open %.5f",
                          maskedMean(base, mask: all), maskedMean(multiplied(base, nearBackdrop), mask: all),
