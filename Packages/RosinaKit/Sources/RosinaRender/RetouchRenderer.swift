@@ -239,7 +239,7 @@ extension RenderEngine {
         let extent = image.extent
         let sensitivity = min(max(sensitivity, 0), 1)
         let luma = lumaImage(image).applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
-        let radius = max(3 * scale, 1.5)
+        let radius = max(6 * scale, 2)
         let closed = morphology(morphology(luma, "CIMorphologyMaximum", radius: radius), "CIMorphologyMinimum", radius: radius)
         let depth = difference(closed, luma)                       // how much darker than its surroundings
         let all = CIImage(color: .white).cropped(to: extent)
@@ -253,6 +253,11 @@ extension RenderEngine {
         let surface = boxBlur(absoluteDifference(closed, blur(closed, radius: 4 * radius)), radius: 4 * radius)
         let smooth = inverted(thresholded(surface, at: max(0.01, 3 * grain), softness: 0.008))
         var mask = multiplied(multiplied(spots, sparse), smooth)
+        if ProcessInfo.processInfo.environment["ROSINA_DUST_DEBUG"] != nil {
+            print(String(format: "[dust-debug] grain %.4f threshold %.4f spots %.5f ×sparse %.5f ×smooth %.5f (spots×smooth %.5f)",
+                         grain, threshold, maskedMean(spots, mask: all), maskedMean(multiplied(spots, sparse), mask: all),
+                         maskedMean(mask, mask: all), maskedMean(multiplied(spots, smooth), mask: all)))
+        }
         if let avoid { mask = multiplied(mask, inverted(dilated(thresholded(avoid, at: 0.3, softness: 0.1), radius: 4 * radius))) }
         mask = morphology(mask, "CIMorphologyMaximum", radius: max(scale, 1))
         let soft = scaled(blur(mask, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
