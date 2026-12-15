@@ -214,6 +214,13 @@ final class StrandRemovalTests: XCTestCase {
         func error(_ a: [UInt8], _ b: [UInt8], _ i: Int) -> Double {
             (0..<3).map { abs(Double(a[i * 4 + $0]) - Double(b[i * 4 + $0])) }.max()! / 255
         }
+        // Grain kept: a pixel's difference from its right-hand neighbour, as a
+        // share of the same in the clean picture. A blurred fill scores near 0.
+        func detail(_ a: [UInt8], _ i: Int) -> Double {
+            guard i % n < n - 1 else { return 0 }
+            return abs(Double(a[i * 4 + 1]) - Double(a[(i + 1) * 4 + 1])) / 255
+        }
+        var detailAfter = 0.0, detailClean = 0.0
         var strandBefore: [Double] = [], strandAfter: [Double] = [], roots: [Double] = []
         var braid: [Double] = [], elsewhere: [Double] = []
         for i in 0..<(n * n) {
@@ -223,6 +230,7 @@ final class StrandRemovalTests: XCTestCase {
                 roots.append(error(after, clean, i))
             } else if drawn.strandCoverage[i] > 200 && drawn.braidCoverage[i] == 0 {
                 strandBefore.append(error(before, clean, i)); strandAfter.append(error(after, clean, i))
+                detailAfter += detail(after, i); detailClean += detail(clean, i)
             } else if drawn.braidCoverage[i] > 200 {
                 braid.append(error(after, before, i))
             } else {
@@ -236,10 +244,11 @@ final class StrandRemovalTests: XCTestCase {
         let changedElsewhere = Double(elsewhere.filter { $0 > 2.0 / 255 }.count) / Double(elsewhere.count)
         let report = String(format: """
             [%@] %.2fs. strand pixels: %d, error vs. clean background before %.3f, after mean %.4f p95 %.4f p99 %.4f; \
-            roots (within 8 px of the hair) after mean %.4f; braid change mean %.4f p99 %.4f; other pixels changed %.3f%%
+            roots (within 8 px of the hair) after mean %.4f; braid change mean %.4f p99 %.4f; other pixels changed %.3f%%; \
+            grain kept %.2f
             """, name, elapsed, strandAfter.count, mean(strandBefore), mean(strandAfter),
             percentile(strandAfter, 0.95), percentile(strandAfter, 0.99), mean(roots), mean(braid), percentile(braid, 0.99),
-            changedElsewhere * 100)
+            changedElsewhere * 100, detailAfter / max(detailClean, 1e-9))
         print(report)
 
         save(drawn.withStrands, "\(name)-1-before")
@@ -265,10 +274,86 @@ final class StrandRemovalTests: XCTestCase {
         XCTAssertGreaterThan(mean(strandBefore), 0.15, "test strands should be clearly visible")
         XCTAssertLessThan(mean(strandAfter), 0.03, report)
         XCTAssertLessThan(percentile(strandAfter, 0.95), 0.10, report)
+        // Not smudged: the rebuilt backdrop keeps the photograph's grain.
+        XCTAssertGreaterThan(detailAfter / max(detailClean, 1e-9), 0.7, report)
         // The braid is kept exactly.
         XCTAssertLessThan(mean(braid), 0.01, report)
         // Almost nothing else changes (only a pixel or two around each strand).
         XCTAssertLessThan(changedElsewhere, 0.02, report)
+    }
+
+    /// The manual hair brush on a textured backdrop (woven pattern plus
+    /// grain): the hair must go and the texture must continue through, not
+    /// turn into a smooth smudge.
+    func testManualBrushHealsTexture() throws {
+        let engine = RenderEngine()
+        let n = 600
+        var random = Random(state: 7)
+        var clean = [UInt8](repeating: 255, count: n * n * 4)
+        for y in 0..<n {
+            for x in 0..<n {
+                let v = 0.5 + 0.12 * sin(Double(x) / 3.1) * sin(Double(y) / 4.3) + 0.15 * Double(y) / Double(n)
+                    + (random.next() - 0.5) * 0.06
+                let byte = UInt8(max(0, min(255, (v * 255).rounded())))
+                let i = (y * n + x) * 4
+                clean[i] = byte; clean[i + 1] = UInt8(Double(byte) * 0.9); clean[i + 2] = UInt8(Double(byte) * 0.8)
+            }
+        }
+        let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 80, y: 120))
+        path.addCurve(to: CGPoint(x: 520, y: 470), control1: CGPoint(x: 260, y: 60), control2: CGPoint(x: 330, y: 520))
+        var hair = clean
+        hair.withUnsafeMutableBytes { buffer in
+            let ctx = CGContext(data: buffer.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.setStrokeColor(CGColor(colorSpace: sRGB, components: [0.12, 0.08, 0.06, 1])!)
+            ctx.setLineWidth(3); ctx.setLineCap(.round); ctx.addPath(path); ctx.strokePath()
+        }
+        // The brush stroke: 16 px wide along the hair, as painted.
+        var brush = [UInt8](repeating: 0, count: n * n)
+        var core = [UInt8](repeating: 0, count: n * n)
+        for (buffer, width) in [(0, CGFloat(16)), (1, CGFloat(3))] {
+            var data = [UInt8](repeating: 0, count: n * n)
+            data.withUnsafeMutableBytes { raw in
+                let ctx = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+                ctx.setStrokeColor(gray: 1, alpha: 1); ctx.setLineWidth(width); ctx.setLineCap(.round)
+                ctx.addPath(path); ctx.strokePath()
+            }
+            if buffer == 0 { brush = data } else { core = data }
+        }
+        let provider = CGDataProvider(data: Data(brush) as CFData)!
+        let maskImage = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        let input = CIImage(cgImage: makeImage(hair, n: n))
+        let started = Date()
+        let result = engine.healed(input, target: CIImage(cgImage: maskImage), scale: 1)
+        let output = try XCTUnwrap(engine.context.createCGImage(result, from: input.extent, format: .RGBA8, colorSpace: sRGB))
+        let elapsed = Date().timeIntervalSince(started)
+        let after = bytes(of: output), truth = bytes(of: makeImage(clean, n: n))
+        var errors: [Double] = [], detailAfter = 0.0, detailClean = 0.0, outside = 0
+        for i in 0..<(n * n) where i % n < n - 1 {
+            if brush[i] > 200 {
+                errors.append((0..<3).map { abs(Double(after[i * 4 + $0]) - Double(truth[i * 4 + $0])) }.max()! / 255)
+                detailAfter += abs(Double(after[i * 4]) - Double(after[(i + 1) * 4]))
+                detailClean += abs(Double(truth[i * 4]) - Double(truth[(i + 1) * 4]))
+            } else if brush[i] == 0 && abs(Int(after[i * 4]) - Int(truth[i * 4])) > 2 {
+                outside += 1
+            }
+        }
+        let darkLeft = zip(errors.indices, errors).filter { core[$0.0] > 0 && $0.1 > 0.25 }.count   // hair still visible
+        let mean = errors.reduce(0, +) / Double(errors.count)
+        let report = String(format: "[heal-texture] %.2fs. brushed pixels %d, error vs clean mean %.4f; hair pixels left %d; texture kept %.2f; changed outside %d",
+                            elapsed, errors.count, mean, darkLeft, detailAfter / max(detailClean, 1e-9), outside)
+        print(report)
+        save(output, "heal-texture-after")
+        XCTAssertEqual(darkLeft, 0, report)
+        XCTAssertLessThan(mean, 0.09, report)
+        XCTAssertGreaterThan(detailAfter / max(detailClean, 1e-9), 0.75, report)
+        XCTAssertLessThan(detailAfter / max(detailClean, 1e-9), 1.35, report)
+        XCTAssertEqual(outside, 0, report)
     }
 
     func testDarkFlyawaysOnLightBackdrop() throws {

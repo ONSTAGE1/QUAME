@@ -99,6 +99,108 @@ extension RenderEngine {
         maskBlend(fillImage(image, mask: mask, scale: scale), over: image, mask: mask)
     }
 
+    /// Healing fill, as a healing brush does it: the masked area is replaced by
+    /// real texture copied from a clean spot beside it (grain, fibres, pattern
+    /// all come with it), then shifted in tone and colour so its edges meet the
+    /// surroundings. Several nearby source spots are tried; each pixel takes
+    /// the one whose texture fits best around the hole.
+    ///
+    /// - Parameters:
+    ///   - target: what to replace (0...1, feathered).
+    ///   - forbidden: what must never be copied from or matched against (for
+    ///     example the hair body beside a flyaway).
+    func healed(_ image: CIImage, target: CIImage, forbidden: CIImage? = nil, scale: Double) -> CIImage {
+        let extent = image.extent
+        guard let shape = holeShape(target, extent: extent) else { return image }
+        // Copy from at least one hole width away, so the source is clear of it.
+        let base = max(2 * shape.halfWidth, 6 * scale, 4)
+        let distances = [1.3 * base, 2.2 * base]
+        let margin = (distances.last ?? base) + min(6 * base, 256) + 8
+        let work = shape.bounds.insetBy(dx: -margin, dy: -margin).intersection(extent).integral
+        guard !work.isEmpty else { return image }
+        let source = image.clampedToExtent()
+        let solid = thresholded(target, at: 0.02, softness: 0.02).cropped(to: work)
+        let blockedHere = (forbidden.map { maximum(solid, thresholded($0, at: 0.5, softness: 0.05).cropped(to: work)) } ?? solid)
+        let blockedAll = blockedHere.clampedToExtent()
+        let local = image.cropped(to: work)
+        let radii = [min(6 * base, 256), min(2 * base, 96), 0.7 * base, 2]
+        var best: CIImage?, bestCost: CIImage?
+        for distance in distances {
+            for step in 0..<8 {
+                let angle = Double(step) * .pi / 4
+                let dx = (cos(angle) * distance).rounded(), dy = (sin(angle) * distance).rounded()
+                let move = CGAffineTransform(translationX: -dx, y: -dy)    // pixel p shows the source at p + d
+                let copied = source.transformed(by: move).cropped(to: work)
+                let copiedBlocked = blockedAll.transformed(by: move).cropped(to: work)
+                let unknown = maximum(blockedHere, copiedBlocked)
+                // Tone and colour: the difference along the edge, carried smoothly inside.
+                let gap = ImageArithmetic.addScaled(local, copied, by: -1, plus: 0.5).cropped(to: work)
+                let correction = fillImage(gap, mask: unknown, scale: 1, radii: radii)
+                let candidate = ImageArithmetic.addScaled(copied, correction, by: 1, plus: -0.5).cropped(to: work)
+                // Texture fit: what the tone shift cannot explain around the hole.
+                let misfit = lumaImage(absoluteDifference(gap, correction)).cropped(to: work)
+                let cost = added(fillImage(misfit, mask: unknown, scale: 1, radii: radii),
+                                 thresholded(copiedBlocked, at: 0.1, softness: 0.1))   // never copy the hole itself
+                if let b = best, let c = bestCost {
+                    best = ImageArithmetic.choose(b, cost: c, or: candidate, cost: cost).cropped(to: work)
+                    bestCost = minimum(c, cost)
+                } else {
+                    best = candidate; bestCost = cost
+                }
+            }
+        }
+        guard let best else { return image }
+        return maskBlend(best, over: image, mask: target.cropped(to: work)).cropped(to: extent)
+    }
+
+    /// Where a mask is (bounding box) and how thick it is (half the widest
+    /// stroke), from a reduced copy.
+    private func holeShape(_ mask: CIImage, extent: CGRect) -> (bounds: CGRect, halfWidth: Double)? {
+        let side: CGFloat = 512
+        let reduce = min(1, side / max(extent.width, extent.height))
+        guard let pixels = reducedPixels(mask, extent: extent, side: side) else { return nil }
+        let small = extent.applying(CGAffineTransform(scaleX: reduce, y: reduce)).integral
+        let w = Int(small.width), h = Int(small.height)
+        guard pixels.count >= w * h * 4 else { return nil }
+        guard w > 0, h > 0 else { return nil }
+        var minX = w, maxX = -1, minY = h, maxY = -1
+        var distance = [Float](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let v = pixels[(y * w + x) * 4]
+                if v > 0.02 { minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y) }
+                distance[y * w + x] = v > 0.5 ? 1e6 : 0
+            }
+        }
+        guard maxX >= 0 else { return nil }
+        // Chamfer distance to the outside (two passes).
+        for y in 0..<h {
+            for x in 0..<w where distance[y * w + x] > 0 {
+                var d = distance[y * w + x]
+                d = min(d, x > 0 ? distance[y * w + x - 1] + 1 : 1)
+                d = min(d, y > 0 ? distance[(y - 1) * w + x] + 1 : 1)
+                distance[y * w + x] = d
+            }
+        }
+        var widest: Float = 0
+        for y in stride(from: h - 1, through: 0, by: -1) {
+            for x in stride(from: w - 1, through: 0, by: -1) where distance[y * w + x] > 0 {
+                var d = distance[y * w + x]
+                d = min(d, x < w - 1 ? distance[y * w + x + 1] + 1 : 1)
+                d = min(d, y < h - 1 ? distance[(y + 1) * w + x] + 1 : 1)
+                distance[y * w + x] = d
+                widest = max(widest, d)
+            }
+        }
+        // Rows may run either way up; take both readings of the vertical span.
+        let x0 = small.minX / reduce + CGFloat(minX) / reduce, x1 = small.minX / reduce + CGFloat(maxX + 1) / reduce
+        let ya = CGFloat(minY) / reduce, yb = CGFloat(maxY + 1) / reduce
+        let y0 = extent.minY + min(ya, extent.height - yb), y1 = extent.minY + max(yb, extent.height - ya)
+        let pad = 2 / reduce
+        return (CGRect(x: x0 - pad, y: y0 - pad, width: x1 - x0 + 2 * pad, height: y1 - y0 + 2 * pad),
+                Double(widest) / Double(reduce))
+    }
+
     /// The fill itself: what the masked area is rebuilt with. `radii` run from
     /// coarse to fine; thin holes need only fine ones.
     private func fillImage(_ image: CIImage, mask: CIImage, scale: Double,
@@ -413,18 +515,11 @@ extension RenderEngine {
         mask = morphology(mask, "CIMorphologyMaximum", radius: max(scale, 1))
         let soft = scaled(blur(mask, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp")
 
-        // Rebuild from the backdrop only (never from the hair beside it), with
-        // grain matched to the photograph so the area is not suspiciously smooth.
-        let hole = backdrop.map { maximum(soft, inverted($0)) } ?? soft
-        var fill = fillImage(image, mask: hole, scale: scale, radii: [120, 40, 14, 5, 2])
-        if let grey = ImageArithmetic.uniformNoise(extent: extent) {
-            // Uniform noise of width a has σ = 0.2887 a; match half the grain.
-            let amplitude = 0.5 * stats.sigma / 0.2887
-            fill = ImageArithmetic.addScaled(fill.applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent), grey,
-                                             by: amplitude, plus: -amplitude / 2)
-                .applyingFilter("CISRGBToneCurveToLinear").cropped(to: extent)
-        }
-        return (maskBlend(fill, over: image, mask: soft), soft)
+        // Rebuild from the backdrop only (never from the hair beside it), by
+        // copying real backdrop texture from beside each strand: grain and
+        // detail continue through, so nothing looks smudged or blurred.
+        let forbidden = backdrop.map { inverted($0) }
+        return (healed(image, target: soft, forbidden: forbidden, scale: scale), soft)
     }
 
     // MARK: Gloss (leather, satin, PVC)
@@ -965,7 +1060,7 @@ extension RenderEngine {
             if overlay == .brush(.hairAssisted) { overlayMask = removal.mask }
         }
         if let mask = strokeMask(retouch[.hairManual], extent: extent, feather: 2 * scale) {
-            image = filled(image, mask: mask, scale: scale)
+            image = healed(image, target: mask, scale: scale)
             if overlay == .brush(.hairManual) { overlayMask = mask }
         }
 
