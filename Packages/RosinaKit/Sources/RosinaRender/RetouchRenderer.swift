@@ -238,20 +238,28 @@ extension RenderEngine {
         -> (image: CIImage, mask: CIImage) {
         let extent = image.extent
         let sensitivity = min(max(sensitivity, 0), 1)
-        let luma = lumaImage(image).applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
+        let raw = lumaImage(image).applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
+        let luma = blur(raw, radius: max(scale, 0.8))                  // grain alone must not read as specks
         let radius = max(6 * scale, 2)
         let closed = morphology(morphology(luma, "CIMorphologyMaximum", radius: radius), "CIMorphologyMinimum", radius: radius)
         let depth = difference(closed, luma)                       // how much darker than its surroundings
         let all = CIImage(color: .white).cropped(to: extent)
-        let grain = maskedMean(absoluteDifference(luma, blur(luma, radius: max(1.5 * scale, 1))), mask: all) * 1.25
-        let threshold = max(0.015, (6 - 3 * sensitivity) * grain)
+        // What grain alone gives: the median depth (most of any photograph is not detail).
+        var grain: Double = 0.005
+        if let p = reducedPixels(depth, extent: extent, side: 1024) {
+            var v: [Float] = []
+            v.reserveCapacity(p.count / 4)
+            for i in stride(from: 0, to: p.count, by: 4) { v.append(p[i]) }
+            if !v.isEmpty { v.sort(); grain = Double(v[v.count / 2]) }
+        }
+        let threshold = max(0.02, (8 - 4 * sensitivity) * grain)
         let spots = thresholded(depth, at: threshold, softness: threshold * 0.3)
         // Isolated: little other dark detail nearby, even faint.
-        let detail = thresholded(depth, at: 0.4 * threshold, softness: 0.1 * threshold)
+        let detail = thresholded(depth, at: max(0.5 * threshold, 3 * grain), softness: 0.1 * threshold)
         let sparse = inverted(thresholded(boxBlur(detail, radius: 8 * radius), at: 0.03, softness: 0.02))
         // On a smooth surface.
         let surface = boxBlur(absoluteDifference(closed, blur(closed, radius: 4 * radius)), radius: 4 * radius)
-        let smooth = inverted(thresholded(surface, at: max(0.01, 3 * grain), softness: 0.008))
+        let smooth = inverted(thresholded(surface, at: max(0.012, 4 * grain), softness: 0.008))
         var mask = multiplied(multiplied(spots, sparse), smooth)
         if ProcessInfo.processInfo.environment["ROSINA_DUST_DEBUG"] != nil {
             print(String(format: "[dust-debug] grain %.4f threshold %.4f spots %.5f ×sparse %.5f ×smooth %.5f (spots×smooth %.5f)",
