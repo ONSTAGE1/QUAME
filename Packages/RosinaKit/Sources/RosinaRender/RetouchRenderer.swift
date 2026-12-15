@@ -353,10 +353,10 @@ extension RenderEngine {
         // lock also starts in that band, but carries on far beyond it: those are kept,
         // with their roots.
         let confident = thresholded(person, at: 0.5, softness: 0.1)
-        let band = thresholded(dilated(confident, radius: 3 * reach), at: 0.5, softness: 0.1)
-        let far = multiplied(opened, inverted(thresholded(dilated(confident, radius: 4 * reach), at: 0.5, softness: 0.1)))
+        let band = thresholded(dilated(confident, radius: 5 * reach), at: 0.5, softness: 0.1)
+        let far = multiplied(opened, inverted(thresholded(dilated(confident, radius: 6 * reach), at: 0.5, softness: 0.1)))
         let long = multiplied(far, thresholded(boxBlur(far, radius: 3 * reach), at: 0.15, softness: 0.05))
-        let kept = thresholded(morphology(long, "CIMorphologyMaximum", radius: 5 * reach), at: 0.5, softness: 0.05)
+        let kept = thresholded(morphology(long, "CIMorphologyMaximum", radius: 7 * reach), at: 0.5, softness: 0.05)
         // The mat itself and its fringe hide the backdrop close by: look a little further.
         let backdropBeyond = thresholded(boxBlur(certain, radius: 8 * reach), at: 0.1, softness: 0.05)
         let mat = multiplied(multiplied(multiplied(multiplied(multiplied(opened, band), outside), inverted(kept)),
