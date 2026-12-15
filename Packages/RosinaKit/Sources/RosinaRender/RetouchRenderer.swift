@@ -296,8 +296,12 @@ extension RenderEngine {
         let reach = max(6 * scale, 3)
         let display = image.applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
         // Backdrop for certain: well away from the matte.
-        let certain = thresholded(inverted(dilated(thresholded(person, at: 0.05, softness: 0.05), radius: 3 * reach)),
-                                  at: 0.5, softness: 0.01)
+        // Only open backdrop counts: a pocket between people (where curls may hang in
+        // front of a shirt the matte missed) is opened away.
+        let clear = thresholded(inverted(dilated(thresholded(person, at: 0.05, softness: 0.05), radius: 3 * reach)),
+                                at: 0.5, softness: 0.01)
+        let certain = thresholded(morphology(morphology(clear, "CIMorphologyMinimum", radius: 5 * reach),
+                                             "CIMorphologyMaximum", radius: 5 * reach), at: 0.5, softness: 0.01)
         let all = CIImage(color: .white).cropped(to: extent)
         guard maskedMean(multiplied(certain, region), mask: all) > 1e-4 else { return (image, empty) }
         // The backdrop continued smoothly under the hair.
