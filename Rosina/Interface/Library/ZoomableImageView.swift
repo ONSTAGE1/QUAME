@@ -1,10 +1,75 @@
 import SwiftUI
 import AppKit
 
-/// An image viewer built on NSScrollView: pinch or ⌘+/⌘− to zoom, drag or
-/// scroll to pan, double-click to switch between fit and 100%.
-struct ZoomableImageView: NSViewRepresentable {
+/// An image viewer with on-screen zoom buttons: pinch, ⌘+/⌘− or the buttons
+/// to zoom, drag or scroll to pan, double-click to switch between fit and 100%.
+struct ZoomableImageView: View {
     let image: NSImage
+    @StateObject private var zoom = ZoomState()
+
+    var body: some View {
+        ZoomableScrollView(image: image, state: zoom)
+            .overlay(alignment: .bottomTrailing) {
+                ZoomControls(percent: zoom.percent,
+                             zoomOut: { zoom.coordinator?.zoom(by: 1 / 1.5) },
+                             zoomIn: { zoom.coordinator?.zoom(by: 1.5) },
+                             fit: { zoom.coordinator?.zoomToFit() },
+                             actual: { zoom.coordinator?.zoomToActualSize() })
+                    .padding(12)
+            }
+    }
+}
+
+/// What the zoom buttons show and act on.
+@MainActor
+final class ZoomState: ObservableObject {
+    /// Image pixels per screen pixel, as a percentage (100 = actual pixels).
+    @Published var percent: Double = 100
+    weak var coordinator: ZoomableScrollView.Coordinator?
+}
+
+/// Floating zoom bar: out, current percentage, in, fit, actual pixels.
+struct ZoomControls: View {
+    let percent: Double
+    let zoomOut: () -> Void
+    let zoomIn: () -> Void
+    let fit: () -> Void
+    let actual: () -> Void
+    var extra: AnyView? = nil
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let extra { extra; divider }
+            icon("minus.magnifyingglass", "Zoom Out (⌘−)", zoomOut)
+            Text("\(Int(percent.rounded()))%")
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .frame(minWidth: 40)
+                .help("Current zoom (100% = actual pixels)")
+            icon("plus.magnifyingglass", "Zoom In (⌘=)", zoomIn)
+            divider
+            Button("Fit", action: fit).help("Zoom to Fit (⌘0)")
+            Button("100%", action: actual).help("Zoom to 100% (⌥⌘1)")
+        }
+        .buttonStyle(.borderless)
+        .font(.system(size: 11, weight: .medium))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
+    }
+
+    private var divider: some View { Rectangle().fill(Color.primary.opacity(0.18)).frame(width: 1, height: 14) }
+
+    private func icon(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: name).font(.system(size: 13)).frame(width: 22, height: 20) }
+            .help(help)
+    }
+}
+
+/// The NSScrollView behind ZoomableImageView.
+struct ZoomableScrollView: NSViewRepresentable {
+    let image: NSImage
+    let state: ZoomState
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -30,6 +95,8 @@ struct ZoomableImageView: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.scrollView = scrollView
         coordinator.imageView = imageView
+        coordinator.state = state
+        state.coordinator = coordinator
 
         let doubleClick = NSClickGestureRecognizer(target: coordinator,
                                                    action: #selector(Coordinator.handleDoubleClick(_:)))
@@ -55,6 +122,7 @@ struct ZoomableImageView: NSViewRepresentable {
     final class Coordinator: NSObject {
         weak var scrollView: NSScrollView?
         weak var imageView: NSImageView?
+        weak var state: ZoomState?
         private var currentImage: NSImage?
         private var isFitted = true
         private var observers: [NSObjectProtocol] = []
@@ -101,7 +169,7 @@ struct ZoomableImageView: NSViewRepresentable {
             isFitted = false
         }
 
-        private func zoom(by factor: CGFloat) {
+        func zoom(by factor: CGFloat) {
             guard let scrollView else { return }
             let clip = scrollView.contentView.bounds
             let centre = NSPoint(x: clip.midX, y: clip.midY)
@@ -133,8 +201,26 @@ struct ZoomableImageView: NSViewRepresentable {
             scrollView.reflectScrolledClipView(clipView)
         }
 
+        /// Shows the current magnification on the zoom bar.
+        private func reportZoom() {
+            guard let scrollView else { return }
+            let percent = Double(scrollView.magnification) * 100
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    if let state = self?.state, abs(state.percent - percent) > 0.01 { state.percent = percent }
+                }
+            }
+        }
+
         func startObserving() {
             let center = NotificationCenter.default
+            if let clipView = scrollView?.contentView {
+                clipView.postsBoundsChangedNotifications = true
+                observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification,
+                                                    object: clipView, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.reportZoom() }
+                })
+            }
             observers.append(center.addObserver(forName: .rosinaZoomFit, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.zoomToFit() }
             })

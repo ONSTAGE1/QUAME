@@ -58,12 +58,12 @@ public enum Retouching {
         make(.skinTone, "Skin Tone", "Reduces redness for a more even skin tone."),
         make(.faceDetail, "Facial Detail", "Sharpens fine detail across the face."),
     ]
-    /// Automatic flyaway removal is switched off until it passes testing on
-    /// real photographs: an earlier version mistook grain for hair. While off,
-    /// its sliders are hidden and saved values have no effect. Setting the
-    /// environment variable `ROSINA_FLYAWAY=1` switches it on for testing.
+    /// Automatic flyaway removal. On by default: strands are found only on
+    /// smooth backdrop (grain alone is left untouched) and rebuilt by copying
+    /// the real backdrop beside them. Setting the environment variable
+    /// `ROSINA_FLYAWAY=0` switches it off (sliders hidden, saved values ignored).
     public static var automaticFlyawayRemovalEnabled: Bool {
-        ProcessInfo.processInfo.environment["ROSINA_FLYAWAY"] == "1"
+        ProcessInfo.processInfo.environment["ROSINA_FLYAWAY"] != "0"
     }
 
     public static var hair: [RetouchDescriptor] {

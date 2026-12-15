@@ -186,11 +186,6 @@ final class StrandRemovalTests: XCTestCase {
     }
 
     func run(_ scene: Scene, name: String) throws {
-        // These describe what the rebuilt flyaway removal must achieve. The
-        // current method fails them (grain is taken for hair), which is why
-        // it is switched off in the app; they run once it is switched back on.
-        try XCTSkipUnless(Retouching.automaticFlyawayRemovalEnabled || ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_TESTS"] != nil,
-                          "automatic flyaway removal is switched off")
         try runUnchecked(scene, name: name)
     }
 
