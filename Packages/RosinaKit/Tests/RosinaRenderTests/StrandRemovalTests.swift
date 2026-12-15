@@ -21,6 +21,8 @@ final class StrandRemovalTests: XCTestCase {
         var headColor: (Double, Double, Double)
         var strandCount = 26
         var grain = 0.03
+        /// Short curly wisps all along the upper outline (a frizz halo).
+        var frizzCount = 0
     }
 
     /// A deterministic random generator, so every run draws the same picture.
@@ -115,6 +117,21 @@ final class StrandRemovalTests: XCTestCase {
             path.addQuadCurve(to: end, control: mid)
             strands.append((path, 1.2 + CGFloat(random.next()) * 1.8))
         }
+        for _ in 0..<scene.frizzCount {
+            // Upper half of the head, from 10 o'clock to 2 o'clock (CG y points up).
+            let angle = CGFloat(0.15 + random.next() * 0.7) * .pi
+            let start = CGPoint(x: center.x + cos(angle) * (headRadius - 3), y: center.y + sin(angle) * (headRadius - 3))
+            let length = 12 + CGFloat(random.next()) * 16
+            let tilt = angle + (CGFloat(random.next()) - 0.5) * 1.4
+            let curl = (CGFloat(random.next()) - 0.5) * 2.2
+            let end = CGPoint(x: start.x + cos(tilt) * length, y: start.y + sin(tilt) * length)
+            let control = CGPoint(x: (start.x + end.x) / 2 + cos(tilt + .pi / 2) * curl * length * 0.4,
+                                  y: (start.y + end.y) / 2 + sin(tilt + .pi / 2) * curl * length * 0.4)
+            let path = CGMutablePath()
+            path.move(to: start)
+            path.addQuadCurve(to: end, control: control)
+            strands.append((path, 1.0 + CGFloat(random.next()) * 0.6))
+        }
         var withStrands = pixels
         withStrands.withUnsafeMutableBytes { buffer in
             let ctx = context(buffer.baseAddress)
@@ -195,9 +212,16 @@ final class StrandRemovalTests: XCTestCase {
         let input = CIImage(cgImage: drawn.withStrands)
         let person = CIImage(cgImage: drawn.person)
         let started = Date()
-        let result = engine.removeStrands(input, region: CIImage(cgImage: drawn.region),
+        var result = engine.removeStrands(input, region: CIImage(cgImage: drawn.region),
                                           background: person.applyingFilter("CIColorInvert"),
                                           sensitivity: 0.5, scale: 1)
+        if scene.frizzCount > 0 {
+            // As the app does: the outline pass after the strand pass, searching the head and the band around it.
+            let n = CGFloat(scene.size)
+            let outline = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: n, height: n))
+            let frizz = engine.removeFrizz(result.image, region: outline, person: person, sensitivity: 0.5, scale: 1)
+            result = (frizz.image, frizz.mask)
+        }
         let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
         let output = try XCTUnwrap(engine.context.createCGImage(result.image, from: input.extent,
                                                                format: .RGBA8, colorSpace: sRGB))
@@ -349,6 +373,13 @@ final class StrandRemovalTests: XCTestCase {
         XCTAssertGreaterThan(detailAfter / max(detailClean, 1e-9), 0.75, report)
         XCTAssertLessThan(detailAfter / max(detailClean, 1e-9), 1.35, report)
         XCTAssertEqual(outside, 0, report)
+    }
+
+    /// A frizz halo of short, dense, curly wisps all along the top of the
+    /// head (as on coily hair against a studio backdrop), plus loose strands.
+    func testFrizzHaloIsTidied() throws {
+        try run(Scene(backdropTop: 0.86, backdropBottom: 0.74, strandColor: (0.12, 0.08, 0.06),
+                      headColor: (0.13, 0.09, 0.07), strandCount: 10, grain: 0.02, frizzCount: 450), name: "frizz-halo")
     }
 
     func testDarkFlyawaysOnLightBackdrop() throws {

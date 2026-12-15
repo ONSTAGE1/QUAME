@@ -273,6 +273,56 @@ extension RenderEngine {
         return (healed(image, target: soft, scale: scale), soft)
     }
 
+    // MARK: Frizz
+
+    /// Tidies the hair outline: fine frizz and wisps standing out from the
+    /// hair over a plain backdrop are replaced by the backdrop, copied with its
+    /// real texture. The hair's own outline is found by opening the shape of
+    /// everything that is not backdrop, so anything thicker than about
+    /// `2 × reach` (braids, locs, curls, fingers) is kept as it is.
+    ///
+    /// - Parameters:
+    ///   - region: where to look (around the head).
+    ///   - person: the person matte.
+    ///   - sensitivity: 0...1; higher removes fainter frizz.
+    func removeFrizz(_ image: CIImage, region: CIImage, person: CIImage, sensitivity: Double, scale: Double)
+        -> (image: CIImage, mask: CIImage) {
+        let extent = image.extent
+        let empty = CIImage(color: CIColor.black).cropped(to: extent)
+        let sensitivity = min(max(sensitivity, 0), 1)
+        let reach = max(4 * scale, 2)
+        let display = image.applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
+        // Backdrop for certain: well away from the matte.
+        let certain = thresholded(inverted(dilated(thresholded(person, at: 0.05, softness: 0.05), radius: 3 * reach)),
+                                  at: 0.5, softness: 0.01)
+        let all = CIImage(color: .white).cropped(to: extent)
+        guard maskedMean(multiplied(certain, region), mask: all) > 1e-4 else { return (image, empty) }
+        // The backdrop continued smoothly under the hair.
+        let plate = fillImage(display, mask: inverted(certain), scale: scale, radii: [200, 60, 20, 6])
+        let luma = lumaImage(display).cropped(to: extent)
+        let noise = maskedMean(absoluteDifference(luma, blur(luma, radius: max(1.5 * scale, 1))), mask: certain) * 1.25
+        let threshold = max(0.025, (6 - 3 * sensitivity) * noise)
+        let away = lumaImage(absoluteDifference(display, plate)).cropped(to: extent)
+        let foreground = thresholded(away, at: threshold, softness: 0.5 * threshold)
+        // The hair body: everything not backdrop, with thin protrusions opened away.
+        let shape = thresholded(maximum(foreground, thresholded(person, at: 0.5, softness: 0.05)), at: 0.5, softness: 0.01)
+        let body = morphology(morphology(shape, "CIMorphologyMinimum", radius: reach), "CIMorphologyMaximum", radius: reach)
+        let solid = thresholded(body, at: 0.5, softness: 0.05)
+        // Frizz: not backdrop, outside the body, beside clear backdrop, in the search area.
+        let nearBackdrop = thresholded(boxBlur(certain, radius: 4 * reach), at: 0.12, softness: 0.08)
+        var frizz = multiplied(multiplied(multiplied(foreground, inverted(solid)), region), nearBackdrop)
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            print(String(format: "[frizz-debug] noise %.4f threshold %.4f foreground %.5f outside body %.5f frizz %.5f",
+                         noise, threshold, maskedMean(multiplied(foreground, region), mask: all),
+                         maskedMean(multiplied(multiplied(foreground, inverted(solid)), region), mask: all),
+                         maskedMean(frizz, mask: all)))
+        }
+        guard maskedMean(frizz, mask: all) > 1e-6 else { return (image, empty) }
+        frizz = morphology(thresholded(frizz, at: 0.3, softness: 0.2), "CIMorphologyMaximum", radius: max(scale, 1))
+        let soft = scaled(blur(frizz, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
+        return (healed(image, target: multiplied(soft, inverted(solid)), forbidden: solid, scale: scale), soft)
+    }
+
     // MARK: Strand removal
 
     /// The mean of a grey image's red channel over a mask (weights 0...1).
@@ -1213,6 +1263,16 @@ extension RenderEngine {
                                         sensitivity: max(value(.flyawayRemoval), 0.5), scale: scale)
             if overlay == .hairBand { overlayMask = removal.mask }
             if value(.flyawayRemoval) > 0 { image = removal.image }
+            // Then the frizz along the outline itself (short, dense, curly), which
+            // the strand test leaves: it is neither isolated nor a long line.
+            var outline = dilated(person, radius: (15 + 85 * reach) * scale)
+            if !faces.isEmpty, let head = regionMask(faces.map { FaceGeometry.headShape($0, reach: reach) }, feather: 20) {
+                outline = multiplied(outline, head)
+            }
+            let frizz = removeFrizz(image, region: outline, person: detailed,
+                                    sensitivity: max(value(.flyawayRemoval), 0.5), scale: scale)
+            if overlay == .hairBand { overlayMask = maximum(removal.mask, frizz.mask) }
+            if value(.flyawayRemoval) > 0 { image = frizz.image }
         }
         if let mask = strokeMask(retouch[.hairAssisted], extent: extent, feather: 2 * scale) {
             // Under the brush, every thin strand is removed and rebuilt from around it.
