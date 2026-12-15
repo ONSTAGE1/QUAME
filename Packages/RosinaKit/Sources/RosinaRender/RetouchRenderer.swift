@@ -322,7 +322,7 @@ extension RenderEngine {
         for _ in 0..<4 {
             certain = multiplied(morphology(certain, "CIMorphologyMaximum", radius: 2 * reach), path)
         }
-        certain = thresholded(certain, at: 0.5, softness: 0.01)
+        certain = multiplied(thresholded(certain, at: 0.5, softness: 0.01), connectedToFrame(path))
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
             print(String(format: "[frizz-debug] scale %.2f reach %.1f person %.3f backdrop tone %.3f clear %.3f similar %.3f smooth %.3f candidate %.3f certain %.3f",
                          scale, reach, maskedMean(person, mask: all), reference, maskedMean(clear, mask: all),
@@ -372,6 +372,23 @@ extension RenderEngine {
         frizz = morphology(frizz, "CIMorphologyMaximum", radius: max(1.5 * scale, 1))
         let soft = scaled(blur(frizz, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
         return (healed(image, target: multiplied(soft, inverted(solid)), forbidden: solid, scale: scale), soft)
+    }
+
+    /// The part of a mask joined to the frame's edge through the mask (worked out
+    /// at reduced size): open backdrop, not a pocket enclosed by people.
+    private func connectedToFrame(_ mask: CIImage) -> CIImage {
+        let extent = mask.extent
+        let reduce = min(1, 384 / max(extent.width, extent.height))
+        let small = thresholded(mask.transformed(by: CGAffineTransform(scaleX: reduce, y: reduce)), at: 0.7, softness: 0.05)
+        let box = small.extent
+        let inner = CIImage(color: .white).cropped(to: box.insetBy(dx: 2, dy: 2))
+            .composited(over: CIImage(color: .black).cropped(to: box)).cropped(to: box)
+        var reached = multiplied(inverted(inner), small)
+        for _ in 0..<80 {
+            reached = multiplied(morphology(reached, "CIMorphologyMaximum", radius: 3), small)
+        }
+        let back = reached.transformed(by: CGAffineTransform(scaleX: 1 / reduce, y: 1 / reduce)).cropped(to: extent)
+        return thresholded(morphology(back, "CIMorphologyMaximum", radius: 2 / reduce), at: 0.3, softness: 0.1)
     }
 
     // MARK: Strand removal
