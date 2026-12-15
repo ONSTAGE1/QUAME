@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "RosinaDevelop", targets: ["RosinaDevelop"]),
         .library(name: "RosinaRender", targets: ["RosinaRender"]),
         .executable(name: "rosina-flyaway-test", targets: ["rosina-flyaway-test"]),
+        .executable(name: "rosina-photo-test", targets: ["rosina-photo-test"]),
         .library(name: "RosinaExport", targets: ["RosinaExport"]),
         .library(name: "RosinaCulling", targets: ["RosinaCulling"]),
         .library(name: "RosinaPresets", targets: ["RosinaPresets"]),
@@ -65,6 +66,9 @@ let package = Package(
                           dependencies: ["RosinaAssistant", "RosinaCatalogue", "RosinaClaude", "RosinaPresets"]),
         // Tries flyaway removal on the user's own photographs (macOS).
         .executableTarget(name: "rosina-flyaway-test", dependencies: ["RosinaRender", "RosinaDevelop"]),
+        // Runs every tool on the user's own photographs and saves the results (macOS).
+        .executableTarget(name: "rosina-photo-test",
+                          dependencies: ["RosinaRender", "RosinaDevelop", "RosinaPresets", "RosinaCulling"]),
         .testTarget(name: "RosinaAssistantTests",
                     dependencies: ["RosinaAssistant", "RosinaCatalogue", "RosinaClaude", "RosinaCulling", "RosinaDevelop",
                                    "RosinaPresets"]),
