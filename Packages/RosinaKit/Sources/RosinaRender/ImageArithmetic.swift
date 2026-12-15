@@ -149,6 +149,17 @@ enum ImageArithmetic {
         }
         """)
 
+    private static let chooseKernel = CIColorKernel(source: """
+        kernel vec4 rosinaChoose(__sample a, __sample ca, __sample b, __sample cb) {
+            return cb.r < ca.r ? b : a;
+        }
+        """)
+
+    /// Per pixel, `b` where its cost `cb` is lower than `ca`, else `a`.
+    static func choose(_ a: CIImage, cost ca: CIImage, or b: CIImage, cost cb: CIImage) -> CIImage {
+        chooseKernel?.apply(extent: a.extent, arguments: [a, ca, b, cb]) ?? a
+    }
+
     private static let pileSheenKernel = CIColorKernel(source: """
         kernel vec4 rosinaPileSheen(__sample f, __sample b) {
             float bb = dot(b.rgb, b.rgb), sb = b.r + b.g + b.b;
