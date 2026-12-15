@@ -367,6 +367,7 @@ extension RenderEngine {
         let openAround = thresholded(boxBlur(inverted(foreground), radius: 2 * reach), at: 0.1, softness: 0.05)
         var frizz = multiplied(multiplied(multiplied(multiplied(multiplied(foreground, inverted(solid)), region),
                                                      nearBackdrop), outside), openAround)
+        frizz = maximum(frizz, mat)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
             let inBand = multiplied(multiplied(opened, band), region)
             print(String(format: "[frizz-debug] mat: band %.5f ×outside %.5f ×not-long %.5f ×near %.5f mat %.5f",
