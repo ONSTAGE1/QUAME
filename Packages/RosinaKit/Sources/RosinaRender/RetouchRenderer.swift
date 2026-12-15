@@ -757,9 +757,19 @@ extension RenderEngine {
                 let detect = averaged(luma, over: weight, radius: fabricDetect)
                 var broad = averaged(luma, over: weight, radius: broadRadius)
                 var trusted = weight
+                // A crease stands out from the smooth fabric by over about 5%.
+                // Heavy texture (fur clumps) still varies by more than that at
+                // this scale; there the bar is raised to its own spread, or
+                // nearly everything would count as crease and none as fabric.
+                var bar = 0.05
+                if finePattern {
+                    let spread = maskedMean(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005), mask: weight)
+                    bar = max(0.05, 0.75 * spread)
+                    if debug != nil { print(String(format: "[fabric-debug] fabric %d spread %.4f bar %.3f", index, spread, bar)) }
+                }
                 for _ in 0..<4 {
                     let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
-                                             at: 0.05, softness: 0.04)
+                                             at: bar, softness: 0.8 * bar)
                     let flat = scaled(inverted(crease), by: 0.98, alpha: 1)
                     trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
                     broad = averaged(luma, over: trusted, radius: broadRadius)
