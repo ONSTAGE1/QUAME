@@ -671,19 +671,22 @@ extension RenderEngine {
             // Broad folds (a large fold size: coats, fur) leave room to measure
             // coarser still, above long fur or pile clumps.
             let coarse = max(6 * scale, 2, 0.4 * broadRadius - 12 * scale)
+            // Averages at this scale reach well past the garment's edge, so
+            // they are taken over the garment alone: the background must not
+            // make its border look like a print.
+            func local(_ x: CIImage) -> CIImage { averaged(x, over: mask, radius: coarse) }
             // Local contrast of the pattern, relative to its brightness.
-            texture = blur(ImageArithmetic.relativeDifference(luma, blur(luma, radius: coarse), floor: 0.0005),
-                           radius: coarse)
+            texture = local(ImageArithmetic.relativeDifference(luma, local(luma), floor: 0.0005))
             fineRadius = coarse
             detectRadius = max(8 * scale, 3, coarse * 4 / 3)
-            denoised = blur(image, radius: coarse)
-            softLuma = blur(luma, radius: coarse)
+            denoised = local(image)
+            softLuma = local(luma)
             // Prints still stand out at this scale, as a step in brightness
             // or colour far beyond what a fold makes.
             let printEdges = maximum(
-                thresholded(boxBlur(ImageArithmetic.relativeDifference(softLuma, blur(softLuma, radius: coarse)),
+                thresholded(boxBlur(ImageArithmetic.relativeDifference(softLuma, local(softLuma)),
                                     radius: max(2 * scale, 1)), at: 0.3, softness: 0.1),
-                thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, blur(denoised, radius: coarse)),
+                thresholded(boxBlur(ImageArithmetic.chromaDistance(denoised, local(denoised)),
                                     radius: max(2 * scale, 1)), at: 0.04, softness: 0.02))
             edges = morphology(printEdges, "CIMorphologyMaximum", radius: coarse / 2)
             // At this scale a print's own rows or letters blur into a patch
