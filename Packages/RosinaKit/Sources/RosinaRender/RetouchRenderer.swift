@@ -601,7 +601,7 @@ extension RenderEngine {
                           debug: ((String, CIImage) -> Void)? = nil) -> CIImage {
         if let gloss = creaseSpecular(image, mask: mask, amount: amount, foldSize: foldSize, scale: scale, debug: debug) {
             let straight = straightenFabric(gloss.matte, mask: mask, amount: amount, foldSize: foldSize, scale: scale,
-                                            pass: 1, within: nil, debug: debug)
+                                            pass: 1, within: nil, pileSheen: false, debug: debug)
             return ImageArithmetic.glossAddWhite(straight, gloss.sheen, weight: gloss.sheenWeight, amount: min(max(amount, 0), 1))
                 .cropped(to: image.extent)
         }
@@ -610,8 +610,11 @@ extension RenderEngine {
 
     /// `within`: where an earlier pass straightened (its strength); a later
     /// pass acts only there, so prints the first pass left alone stay so.
+    /// `pileSheen`: look for velvet's pale sheen (off after the gloss pass,
+    /// which has taken white highlights out already).
     private func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
-                                  pass: Int, within: CIImage?, debug: ((String, CIImage) -> Void)?) -> CIImage {
+                                  pass: Int, within: CIImage?, pileSheen: Bool = true,
+                                  debug: ((String, CIImage) -> Void)?) -> CIImage {
         let extent = image.extent
         let amount = min(max(amount, 0), 1)
         guard amount > 0 else { return image }
@@ -693,7 +696,7 @@ extension RenderEngine {
         var members = (0..<found.fabricCount).compactMap { index -> CIImage? in
             guard var member = ImageArithmetic.fabricMembership(denoised, luma: softLuma, centres: centres, index: index)?
                 .cropped(to: extent) else { return nil }
-            for (j, i) in found.sheenOf where i == index {
+            for (j, i) in found.sheenOf where i == index && pileSheen {
                 if let sheen = ImageArithmetic.fabricMembership(denoised, luma: softLuma, centres: centres, index: j) {
                     member = added(member, sheen.cropped(to: extent))
                 }
@@ -705,7 +708,7 @@ extension RenderEngine {
         let full = CIImage(color: CIColor(red: CGFloat(amount * 0.95), green: CGFloat(amount * 0.95),
                                           blue: CGFloat(amount * 0.95))).cropped(to: extent)
         let white = CIImage(color: .white).cropped(to: extent)
-        var gainSum: CIImage?, weightSum: CIImage?
+        var gainSum: CIImage?, weightSum: CIImage?, sheenSum: CIImage?
         for (index, member) in members.enumerated() {
             debug?("member-\(index)", member)
             var weight = multiplied(multiplied(mask, member), inverted(edges))
@@ -733,20 +736,21 @@ extension RenderEngine {
                 weight = multiplied(weight, inverted(morphology(maximum(busier, flatter), "CIMorphologyMaximum",
                                                                 radius: fabricDetect + fabricFine)))
             }
-            func estimate(_ weight: CIImage) -> (fine: CIImage, detect: CIImage, broad: CIImage) {
+            func estimate(_ weight: CIImage) -> (fine: CIImage, detect: CIImage, broad: CIImage, trusted: CIImage) {
                 let fine = averaged(luma, over: weight, radius: fabricFine)
                 let detect = averaged(luma, over: weight, radius: fabricDetect)
                 var broad = averaged(luma, over: weight, radius: broadRadius)
+                var trusted = weight
                 for _ in 0..<4 {
                     let crease = thresholded(ImageArithmetic.relativeDifference(detect, broad, floor: 0.0005),
                                              at: 0.05, softness: 0.04)
                     let flat = scaled(inverted(crease), by: 0.98, alpha: 1)
-                    let trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
+                    trusted = multiplied(weight, ImageArithmetic.addScaled(flat, flat, by: 0, plus: 0.02))
                     broad = averaged(luma, over: trusted, radius: broadRadius)
                 }
-                return (fine, detect, broad)
+                return (fine, detect, broad, trusted)
             }
-            var (fine, detect, broad) = estimate(weight)
+            var (fine, detect, broad, trusted) = estimate(weight)
             // A fold darkens cloth a lot but lightens it only a little (it can
             // only face the light better). Far brighter than the smooth fabric
             // around it (over about 2.4×) is a print the colour test could not
@@ -759,7 +763,19 @@ extension RenderEngine {
                                           at: 1.4, softness: 0.3)
             weight = multiplied(weight, inverted(morphology(brightPrint, "CIMorphologyMaximum",
                                                             radius: fabricDetect)))
-            (fine, detect, broad) = estimate(weight)
+            (fine, detect, broad, trusted) = estimate(weight)
+            // Velvet: where a fold turns the pile to the light it turns paler
+            // as well as lighter, white added to the dye. That white is split
+            // from the shade (colour against the smooth cloth around it) and
+            // taken out first; the shade is then measured without it.
+            if pileSheen && found.sheenOf.values.contains(index) {
+                let sheen = ImageArithmetic.pileSheen(fine: averaged(image, over: weight, radius: fabricFine),
+                                                      broad: averaged(image, over: trusted, radius: broadRadius)).cropped(to: extent)
+                fine = difference(fine, sheen)
+                let weightedSheen = ImageArithmetic.product(sheen, weight)
+                sheenSum = sheenSum.map { added($0, weightedSheen) } ?? weightedSheen
+                debug?("pile-sheen-\(index)", scaled(sheen, by: 20, alpha: 1))
+            }
             // This fabric's crease correction as a grey gain, weighted by where
             // the fabric is.
             let gain = ImageArithmetic.shadingGain(white, fine: fine, broad: broad, amount: full)
@@ -785,7 +801,16 @@ extension RenderEngine {
         debug?("weight", weightSum)
         debug?("gain", scaled(gain, by: 0.5, alpha: 1))
         debug?("strength", strength)
-        let result = ImageArithmetic.applyGain(image, gain: gain, weight: strength).cropped(to: extent)
+        var unlit = image
+        if let sheenSum {
+            // The sheen, spread and faded like the gain, taken out in proportion.
+            let filledSheen = ImageArithmetic.ratio(blur(sheenSum, radius: reach), coverage).cropped(to: extent)
+            let directSheen = ImageArithmetic.ratio(sheenSum, weightSum).cropped(to: extent)
+            let sheen = ImageArithmetic.addScaled(filledSheen, ImageArithmetic.product(difference(directSheen, filledSheen), own), by: 1)
+                .cropped(to: extent)
+            unlit = ImageArithmetic.addScaled(image, ImageArithmetic.product(sheen, strength), by: -amount).cropped(to: extent)
+        }
+        let result = ImageArithmetic.applyGain(unlit, gain: gain, weight: strength).cropped(to: extent)
         // A fine pattern or knit is measured above its own scale, which takes
         // in a little of each crease's width too, so about a third of the
         // crease remains. A second pass on the result straightens that; the
@@ -793,7 +818,7 @@ extension RenderEngine {
         // setting stays about as partial as on plain cloth.
         if finePattern && pass == 1 {
             return straightenFabric(result, mask: mask, amount: amount * amount, foldSize: foldSize, scale: scale,
-                                    pass: 2, within: strength, debug: nil)
+                                    pass: 2, within: strength, pileSheen: pileSheen, debug: nil)
         }
         return result
     }
