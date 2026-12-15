@@ -661,6 +661,11 @@ extension RenderEngine {
         }
         let centres = found.centres
         if debug != nil {
+            let c6 = blur(luma, radius: max(6 * scale, 2)), c12 = blur(luma, radius: max(12 * scale, 3))
+            let c3 = blur(luma, radius: max(3 * scale, 1))
+            print(String(format: "[fabric-debug] residual 3/6 %.4f 6/12 %.4f",
+                         maskedMean(ImageArithmetic.relativeDifference(c3, c6, floor: 0.0005), mask: mask),
+                         maskedMean(ImageArithmetic.relativeDifference(c6, c12, floor: 0.0005), mask: mask)))
             print(String(format: "[fabric-debug] edge share %.2f, shadow share %.2f, fine pattern %@, colours %d, fabrics %d: %@",
                          found.edgeShare, shadowShare, finePattern ? "yes" : "no", centres.count, found.fabricCount,
                          centres.map { String(format: "(%.2f %.2f %.2f)", $0.x, $0.y, $0.z) }.joined(separator: " ")))
