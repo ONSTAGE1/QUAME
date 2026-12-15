@@ -716,6 +716,7 @@ extension RenderEngine {
                                           blue: CGFloat(amount * 0.95))).cropped(to: extent)
         let white = CIImage(color: .white).cropped(to: extent)
         var gainSum: CIImage?, weightSum: CIImage?, sheenSum: CIImage?
+        var mainTexture: Double?
         for (index, member) in members.enumerated() {
             debug?("member-\(index)", member)
             var weight = multiplied(multiplied(mask, member), inverted(edges))
@@ -734,6 +735,14 @@ extension RenderEngine {
                 // is left out with a margin as wide as the averages, so it keeps
                 // nearly all of its own shading.
                 let usual = max(maskedMean(texture, mask: weight), 1e-4)
+                // A second "fabric" far busier or flatter than the main one
+                // (text on fur, whose blurred rows look like a pale cloth) is a
+                // print: it is left as it is.
+                if index == 0 { mainTexture = usual }
+                if debug != nil {
+                    print(String(format: "[fabric-debug] fabric %d texture %.4f", index, usual))
+                }
+                if index > 0, let mainTexture, usual > 1.6 * mainTexture || usual < mainTexture / 1.6 { continue }
                 let level = CIImage(color: CIColor(red: CGFloat(usual), green: CGFloat(usual), blue: CGFloat(usual),
                                                    alpha: 1, colorSpace: linearSpace)!).cropped(to: extent)
                 let busier = thresholded(ImageArithmetic.relativeDifference(texture, level, floor: 1e-4),
