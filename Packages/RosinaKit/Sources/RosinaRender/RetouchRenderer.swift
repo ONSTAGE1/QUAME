@@ -498,7 +498,10 @@ extension RenderEngine {
         let highPass = absoluteDifference(luma, blur(luma, radius: 1.5 * scale))
         guard let stats = backdropStatistics(highPass: highPass, residual: residual, texture: texture,
                                              weight: thresholded(weight, at: 0.5, softness: 0.01))
-        else { return (image, empty) }
+        else {
+            if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil { print("[flyaway-debug] no backdrop statistics") }
+            return (image, empty)
+        }
 
         // Test 1: well above both the grain and what grain alone produces as
         // "lines" on this photograph's backdrop. Fainter lines are accepted
@@ -533,6 +536,17 @@ extension RenderEngine {
             support = support.map { maximum($0, along) } ?? along
         }
         var mask = multiplied(candidates, thresholded(support ?? empty, at: 0.55, softness: 0.1))
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            let strong = thresholded(strength, at: threshold, softness: threshold * 0.15)
+            print(String(format: "[flyaway-debug] sigma %.4f grainLine %.4f texture %.5f threshold %.4f | region %.4f weight %.4f strong∩region %.5f smooth %.4f candidates %.5f lines %.5f",
+                         stats.sigma, stats.grainLine, stats.texture, threshold,
+                         maskedMean(region, mask: CIImage(color: .white).cropped(to: extent)),
+                         maskedMean(weight, mask: CIImage(color: .white).cropped(to: extent)),
+                         maskedMean(multiplied(strong, region), mask: CIImage(color: .white).cropped(to: extent)),
+                         maskedMean(smooth, mask: region),
+                         maskedMean(candidates, mask: CIImage(color: .white).cropped(to: extent)),
+                         maskedMean(mask, mask: CIImage(color: .white).cropped(to: extent))))
+        }
         for _ in 0..<3 {
             mask = maximum(mask, multiplied(morphology(mask, "CIMorphologyMaximum", radius: max(2 * scale, 1)), weak))
         }
@@ -1110,6 +1124,9 @@ extension RenderEngine {
         let needsPerson = (flyaways && (value(.flyawayRemoval) > 0 || overlay == .hairBand)) || overlay == .clothing
             || (value(.wrinkleReduction) > 0 && retouch[.fabricArea].isEmpty)
         let person = needsPerson ? subjectMasks.mask(.people, for: input, context: context, cacheKey: cacheKey) : nil
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            print("[flyaway-debug] enabled \(flyaways) value \(value(.flyawayRemoval)) person \(person != nil) faces \(faces.count)")
+        }
 
         if flyaways, let person, value(.flyawayRemoval) > 0 || overlay == .hairBand {
             // A close-up matte around each head: there, single loose hairs are
