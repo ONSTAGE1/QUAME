@@ -346,6 +346,10 @@ extension RenderEngine {
         var frizz = multiplied(multiplied(multiplied(multiplied(multiplied(foreground, inverted(solid)), region),
                                                      nearBackdrop), outside), openAround)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            let base = multiplied(multiplied(foreground, inverted(solid)), region)
+            print(String(format: "[frizz-debug] seeds: base %.5f ×near %.5f ×outside %.5f ×open %.5f",
+                         maskedMean(base, mask: all), maskedMean(multiplied(base, nearBackdrop), mask: all),
+                         maskedMean(multiplied(base, outside), mask: all), maskedMean(multiplied(base, openAround), mask: all)))
             print(String(format: "[frizz-debug] noise %.4f threshold %.4f foreground %.5f outside body %.5f frizz %.5f",
                          noise, threshold, maskedMean(multiplied(foreground, region), mask: all),
                          maskedMean(multiplied(multiplied(foreground, inverted(solid)), region), mask: all),
