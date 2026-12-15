@@ -293,7 +293,7 @@ extension RenderEngine {
     /// brightness. A minor colour like that is part of the fabric, not a print.
     /// In a textured cloth (`textured`: fur, whose tips are paler than its
     /// roots) the shades of one fibre reach further: up to 70% of the way to
-    /// grey, at up to about 5× the brightness.
+    /// grey or as far away from it, at up to about 5× the brightness.
     static func isSheen(_ colour: SIMD3<Float>, of fabric: SIMD3<Float>, textured: Bool = false) -> Bool {
         guard abs(colour.z - fabric.z) < (textured ? 0.35 : 0.15) else { return false }
         let towardGrey = SIMD2(1 - fabric.x, 1 - fabric.y)
@@ -302,7 +302,9 @@ extension RenderEngine {
         let unit = towardGrey / reach
         let d = SIMD2(colour.x - fabric.x, colour.y - fabric.y)
         let along = (d * unit).sum(), across = abs(d.x * unit.y - d.y * unit.x)
-        return along > 0 && along < reach * (textured ? 0.7 : 1.0 / 3) && across < 0.06 + 0.15 * along
+        // Textured cloth also deepens in colour toward the roots (along < 0).
+        let lowest: Float = textured ? -0.7 * reach : 0
+        return along > lowest && along < reach * (textured ? 0.7 : 1.0 / 3) && across < 0.06 + 0.15 * abs(along)
     }
 
     /// k-means (k = 8, farthest-point start), then merging of near centres and
