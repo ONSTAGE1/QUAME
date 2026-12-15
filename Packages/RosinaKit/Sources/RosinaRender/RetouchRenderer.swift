@@ -337,7 +337,7 @@ extension RenderEngine {
         let body = morphology(morphology(shape, "CIMorphologyMinimum", radius: reach), "CIMorphologyMaximum", radius: reach)
         let solid = thresholded(body, at: 0.5, softness: 0.05)
         // Frizz: not backdrop, outside the body, beside clear backdrop, in the search area.
-        let nearBackdrop = thresholded(boxBlur(certain, radius: 3 * reach), at: 0.1, softness: 0.05)
+        let nearBackdrop = thresholded(boxBlur(certain, radius: 4 * reach), at: 0.12, softness: 0.08)
         // Never inside the matte: where Vision is sure it is a person, nothing is frizz.
         let outside = inverted(thresholded(person, at: 0.5, softness: 0.1))
         // Frizz is seen against the backdrop: some backdrop shows around it.
