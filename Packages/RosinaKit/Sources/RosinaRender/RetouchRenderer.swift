@@ -357,8 +357,10 @@ extension RenderEngine {
         let far = multiplied(opened, inverted(thresholded(dilated(confident, radius: 4 * reach), at: 0.5, softness: 0.1)))
         let long = multiplied(far, thresholded(boxBlur(far, radius: 3 * reach), at: 0.15, softness: 0.05))
         let kept = thresholded(morphology(long, "CIMorphologyMaximum", radius: 5 * reach), at: 0.5, softness: 0.05)
+        // The mat itself and its fringe hide the backdrop close by: look a little further.
+        let backdropBeyond = thresholded(boxBlur(certain, radius: 8 * reach), at: 0.1, softness: 0.05)
         let mat = multiplied(multiplied(multiplied(multiplied(multiplied(opened, band), outside), inverted(kept)),
-                                        nearBackdrop), region)
+                                        backdropBeyond), region)
         let solid = thresholded(multiplied(opened, inverted(thresholded(mat, at: 0.5, softness: 0.2))), at: 0.5, softness: 0.05)
         // Frizz is seen against the backdrop: some backdrop shows around it.
         // Curls lying over a white shirt are surrounded by shirt, and are kept.
@@ -370,7 +372,7 @@ extension RenderEngine {
             print(String(format: "[frizz-debug] mat: band %.5f ×outside %.5f ×not-long %.5f ×near %.5f mat %.5f",
                          maskedMean(inBand, mask: all), maskedMean(multiplied(inBand, outside), mask: all),
                          maskedMean(multiplied(inBand, inverted(kept)), mask: all),
-                         maskedMean(multiplied(inBand, nearBackdrop), mask: all), maskedMean(mat, mask: all)))
+                         maskedMean(multiplied(inBand, backdropBeyond), mask: all), maskedMean(mat, mask: all)))
             if let dir = ProcessInfo.processInfo.environment["ROSINA_FRIZZ_DUMP"] {
                 for (name, img) in [("foreground", foreground), ("opened", opened), ("kept", kept), ("mat", mat), ("solid", solid)] {
                     if let cg = context.createCGImage(img, from: extent) {
