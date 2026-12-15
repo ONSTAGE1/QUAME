@@ -112,6 +112,9 @@ extension RenderEngine {
     func healed(_ image: CIImage, target: CIImage, forbidden: CIImage? = nil, scale: Double) -> CIImage {
         let extent = image.extent
         guard let shape = holeShape(target, extent: extent) else { return image }
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            print(String(format: "[heal-debug] hole %.0f×%.0f half-width %.1f px", shape.bounds.width, shape.bounds.height, shape.halfWidth))
+        }
         // Copy from at least one hole width away, so the source is clear of it.
         let base = max(2 * shape.halfWidth, 6 * scale, 4)
         let distances = [1.3 * base, 2.2 * base]
@@ -221,6 +224,171 @@ extension RenderEngine {
         // (CIUnpremultiply followed by CIColorMatrix divided by coverage twice,
         // brightening every fill.)
         return ImageArithmetic.opaqueAverage(stacked).cropped(to: extent)
+    }
+
+    // MARK: Dust removal
+
+    /// Removes isolated dark specks (sensor dust, lint) from smooth areas and
+    /// rebuilds them with the texture beside them. A dark detail counts as a
+    /// speck only when it is clearly darker than its surroundings, has few
+    /// other dark details near it (lace, braids, weave and text are dense) and
+    /// sits on a smooth surface.
+    ///
+    /// - Parameters:
+    ///   - sensitivity: 0...1; higher finds fainter specks.
+    ///   - avoid: an area to leave untouched (people), or nil.
+    func removeDust(_ image: CIImage, sensitivity: Double, avoid: CIImage? = nil, scale: Double)
+        -> (image: CIImage, mask: CIImage) {
+        let extent = image.extent
+        let sensitivity = min(max(sensitivity, 0), 1)
+        let raw = lumaImage(image).applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
+        let luma = blur(raw, radius: max(scale, 0.8))                  // grain alone must not read as specks
+        let radius = max(6 * scale, 2)
+        let closed = morphology(morphology(luma, "CIMorphologyMaximum", radius: radius), "CIMorphologyMinimum", radius: radius)
+        let depth = difference(closed, luma)                       // how much darker than its surroundings
+        let all = CIImage(color: .white).cropped(to: extent)
+        // What grain alone gives: the median depth (most of any photograph is not detail).
+        var grain: Double = 0.005
+        if let p = reducedPixels(depth, extent: extent, side: 1024) {
+            var v: [Float] = []
+            v.reserveCapacity(p.count / 4)
+            for i in stride(from: 0, to: p.count, by: 4) { v.append(p[i]) }
+            if !v.isEmpty { v.sort(); grain = Double(v[v.count / 2]) }
+        }
+        let threshold = max(0.02, (8 - 4 * sensitivity) * grain)
+        let spots = thresholded(depth, at: threshold, softness: threshold * 0.3)
+        // Isolated: few other dark details nearby (lace, braids, weave and text are dense).
+        let detail = thresholded(depth, at: 0.7 * threshold, softness: 0.1 * threshold)
+        let sparse = inverted(thresholded(boxBlur(detail, radius: 8 * radius), at: 0.04, softness: 0.02))
+        // On a smooth surface.
+        let surface = boxBlur(absoluteDifference(closed, blur(closed, radius: 4 * radius)), radius: 4 * radius)
+        let smooth = inverted(thresholded(surface, at: max(0.012, 4 * grain), softness: 0.008))
+        var mask = multiplied(multiplied(spots, sparse), smooth)
+        if ProcessInfo.processInfo.environment["ROSINA_DUST_DEBUG"] != nil {
+            print(String(format: "[dust-debug] grain %.4f threshold %.4f spots %.5f ×sparse %.5f ×smooth %.5f (spots×smooth %.5f)",
+                         grain, threshold, maskedMean(spots, mask: all), maskedMean(multiplied(spots, sparse), mask: all),
+                         maskedMean(mask, mask: all), maskedMean(multiplied(spots, smooth), mask: all)))
+        }
+        if let avoid { mask = multiplied(mask, inverted(dilated(thresholded(avoid, at: 0.3, softness: 0.1), radius: 4 * radius))) }
+        // Cover the speck's soft edge too.
+        mask = morphology(thresholded(mask, at: 0.2, softness: 0.2), "CIMorphologyMaximum", radius: max(2.5 * scale, 1.5))
+        let soft = scaled(blur(mask, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
+        return (healed(image, target: soft, scale: scale), soft)
+    }
+
+    // MARK: Frizz
+
+    /// Tidies the hair outline: fine frizz and wisps standing out from the
+    /// hair over a plain backdrop are replaced by the backdrop, copied with its
+    /// real texture. The hair's own outline is found by opening the shape of
+    /// everything that is not backdrop, so anything thicker than about
+    /// `2 × reach` (braids, locs, curls, fingers) is kept as it is.
+    ///
+    /// - Parameters:
+    ///   - region: where to look (around the head).
+    ///   - person: the person matte.
+    ///   - sensitivity: 0...1; higher removes fainter frizz.
+    func removeFrizz(_ image: CIImage, region: CIImage, person: CIImage, sensitivity: Double, scale: Double)
+        -> (image: CIImage, mask: CIImage) {
+        let extent = image.extent
+        let empty = CIImage(color: CIColor.black).cropped(to: extent)
+        let sensitivity = min(max(sensitivity, 0), 1)
+        let reach = max(6 * scale, 3)
+        let display = image.applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
+        // Backdrop for certain: well away from the matte.
+        // Only open backdrop counts: a pocket between people (where curls may hang in
+        // front of a shirt the matte missed) is opened away.
+        let clear = thresholded(inverted(dilated(thresholded(person, at: 0.35, softness: 0.1), radius: 3 * reach)),
+                                at: 0.5, softness: 0.01)
+        let all = CIImage(color: .white).cropped(to: extent)
+        // The matte can miss a white shirt; so backdrop must also be the backdrop's
+        // usual tone, and smooth (no folds, no lace).
+        let tone = lumaImage(display).cropped(to: extent)
+        let reference = maskedMean(tone, mask: clear)
+        let similar = multiplied(thresholded(tone, at: reference - 0.12, softness: 0.03),
+                                 inverted(thresholded(tone, at: reference + 0.12, softness: 0.03)))
+        // Folds and lace, not grain: compare two blurs, both coarser than the grain.
+        let texture = boxBlur(absoluteDifference(blur(tone, radius: max(1.5 * scale, 1)), blur(tone, radius: 2 * reach)),
+                              radius: reach)
+        let smooth = inverted(thresholded(texture, at: 0.03, softness: 0.01))
+        // A local vote, so frizz lying on the backdrop doesn't disqualify it.
+        let looksLikeBackdrop = thresholded(boxBlur(multiplied(similar, smooth), radius: 6 * reach), at: 0.6, softness: 0.1)
+        let candidate = thresholded(multiplied(clear, looksLikeBackdrop), at: 0.5, softness: 0.01)
+        // Seeds of open backdrop, grown back through clear area up to the hair: the vote
+        // fails right beside the hair, but backdrop joined to open backdrop is backdrop.
+        var certain = thresholded(morphology(candidate, "CIMorphologyMinimum", radius: 5 * reach), at: 0.5, softness: 0.01)
+        // Only through backdrop-toned pixels: never across a white shirt the matte missed.
+        let path = thresholded(multiplied(clear, similar), at: 0.5, softness: 0.01)
+        for _ in 0..<4 {
+            certain = multiplied(morphology(certain, "CIMorphologyMaximum", radius: 2 * reach), path)
+        }
+        certain = multiplied(thresholded(certain, at: 0.5, softness: 0.01), connectedToFrame(path))
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            print(String(format: "[frizz-debug] scale %.2f reach %.1f person %.3f backdrop tone %.3f clear %.3f similar %.3f smooth %.3f candidate %.3f certain %.3f",
+                         scale, reach, maskedMean(person, mask: all), reference, maskedMean(clear, mask: all),
+                         maskedMean(multiplied(clear, similar), mask: all), maskedMean(multiplied(clear, smooth), mask: all),
+                         maskedMean(candidate, mask: all), maskedMean(certain, mask: all)))
+        }
+        guard maskedMean(multiplied(certain, region), mask: all) > 1e-4 else { return (image, empty) }
+        // The backdrop continued smoothly under the hair.
+        let plate = fillImage(display, mask: inverted(certain), scale: scale, radii: [200, 60, 20, 6])
+        let luma = lumaImage(display).cropped(to: extent)
+        let noise = maskedMean(absoluteDifference(luma, blur(luma, radius: max(1.5 * scale, 1))), mask: certain) * 1.25
+        let threshold = max(0.025, (6 - 3 * sensitivity) * noise)
+        let away = lumaImage(absoluteDifference(display, plate)).cropped(to: extent)
+        let foreground = thresholded(away, at: threshold, softness: 0.5 * threshold)
+        // The hair body: everything not backdrop, with thin protrusions opened away.
+        // A see-through mat of frizz (backdrop showing between the hairs) is not solid hair.
+        let dense = thresholded(boxBlur(foreground, radius: max(2 * scale, 1)), at: 0.75, softness: 0.1)
+        let shape = thresholded(maximum(dense, thresholded(person, at: 0.9, softness: 0.05)), at: 0.5, softness: 0.01)
+        let body = morphology(morphology(shape, "CIMorphologyMinimum", radius: reach), "CIMorphologyMaximum", radius: reach)
+        let solid = thresholded(body, at: 0.5, softness: 0.05)
+        // Frizz: not backdrop, outside the body, beside clear backdrop, in the search area.
+        let nearBackdrop = thresholded(boxBlur(certain, radius: 4 * reach), at: 0.12, softness: 0.08)
+        // Never inside the matte: where Vision is sure it is a person, nothing is frizz.
+        let outside = inverted(thresholded(person, at: 0.5, softness: 0.1))
+        // Frizz is seen against the backdrop: some backdrop shows around it.
+        // Curls lying over a white shirt are surrounded by shirt, and are kept.
+        let openAround = thresholded(boxBlur(inverted(foreground), radius: 2 * reach), at: 0.1, softness: 0.05)
+        var frizz = multiplied(multiplied(multiplied(multiplied(multiplied(foreground, inverted(solid)), region),
+                                                     nearBackdrop), outside), openAround)
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            let base = multiplied(multiplied(foreground, inverted(solid)), region)
+            print(String(format: "[frizz-debug] seeds: base %.5f ×near %.5f ×outside %.5f ×open %.5f",
+                         maskedMean(base, mask: all), maskedMean(multiplied(base, nearBackdrop), mask: all),
+                         maskedMean(multiplied(base, outside), mask: all), maskedMean(multiplied(base, openAround), mask: all)))
+            print(String(format: "[frizz-debug] noise %.4f threshold %.4f foreground %.5f outside body %.5f frizz %.5f",
+                         noise, threshold, maskedMean(multiplied(foreground, region), mask: all),
+                         maskedMean(multiplied(multiplied(foreground, inverted(solid)), region), mask: all),
+                         maskedMean(frizz, mask: all)))
+        }
+        guard maskedMean(frizz, mask: all) > 1e-6 else { return (image, empty) }
+        // Faint tips too: grow into any weaker difference from the backdrop next to found frizz.
+        let faint = multiplied(multiplied(thresholded(away, at: 0.4 * threshold, softness: 0.2 * threshold), inverted(solid)), outside)
+        frizz = thresholded(frizz, at: 0.3, softness: 0.2)
+        for _ in 0..<3 {
+            frizz = maximum(frizz, multiplied(morphology(frizz, "CIMorphologyMaximum", radius: max(2 * scale, 1)), faint))
+        }
+        frizz = morphology(frizz, "CIMorphologyMaximum", radius: max(1.5 * scale, 1))
+        let soft = scaled(blur(frizz, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
+        return (healed(image, target: multiplied(soft, inverted(solid)), forbidden: solid, scale: scale), soft)
+    }
+
+    /// The part of a mask joined to the frame's edge through the mask (worked out
+    /// at reduced size): open backdrop, not a pocket enclosed by people.
+    private func connectedToFrame(_ mask: CIImage) -> CIImage {
+        let extent = mask.extent
+        let reduce = min(1, 384 / max(extent.width, extent.height))
+        let small = thresholded(mask.transformed(by: CGAffineTransform(scaleX: reduce, y: reduce)), at: 0.7, softness: 0.05)
+        let box = small.extent
+        let inner = CIImage(color: .white).cropped(to: box.insetBy(dx: 2, dy: 2))
+            .composited(over: CIImage(color: .black).cropped(to: box)).cropped(to: box)
+        var reached = multiplied(inverted(inner), small)
+        for _ in 0..<80 {
+            reached = multiplied(morphology(reached, "CIMorphologyMaximum", radius: 3), small)
+        }
+        let back = reached.transformed(by: CGAffineTransform(scaleX: 1 / reduce, y: 1 / reduce)).cropped(to: extent)
+        return thresholded(morphology(back, "CIMorphologyMaximum", radius: 2 / reduce), at: 0.3, softness: 0.1)
     }
 
     // MARK: Strand removal
@@ -498,7 +666,10 @@ extension RenderEngine {
         let highPass = absoluteDifference(luma, blur(luma, radius: 1.5 * scale))
         guard let stats = backdropStatistics(highPass: highPass, residual: residual, texture: texture,
                                              weight: thresholded(weight, at: 0.5, softness: 0.01))
-        else { return (image, empty) }
+        else {
+            if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil { print("[flyaway-debug] no backdrop statistics") }
+            return (image, empty)
+        }
 
         // Test 1: well above both the grain and what grain alone produces as
         // "lines" on this photograph's backdrop. Fainter lines are accepted
@@ -533,6 +704,23 @@ extension RenderEngine {
             support = support.map { maximum($0, along) } ?? along
         }
         var mask = multiplied(candidates, thresholded(support ?? empty, at: 0.55, softness: 0.1))
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            let strong = thresholded(strength, at: threshold, softness: threshold * 0.15)
+            let all = CIImage(color: .white).cropped(to: extent)
+            let base = multiplied(multiplied(strong, region), smooth)
+            print(String(format: "[flyaway-debug] steps: strong∩region∩smooth %.5f, ×around %.5f, ×core %.5f",
+                         maskedMean(base, mask: all),
+                         around.map { maskedMean(multiplied(base, $0), mask: all) } ?? -1,
+                         core.map { maskedMean(multiplied(base, $0), mask: all) } ?? -1))
+            print(String(format: "[flyaway-debug] sigma %.4f grainLine %.4f texture %.5f threshold %.4f | region %.4f weight %.4f strong∩region %.5f smooth %.4f candidates %.5f lines %.5f",
+                         stats.sigma, stats.grainLine, stats.texture, threshold,
+                         maskedMean(region, mask: CIImage(color: .white).cropped(to: extent)),
+                         maskedMean(weight, mask: CIImage(color: .white).cropped(to: extent)),
+                         maskedMean(multiplied(strong, region), mask: CIImage(color: .white).cropped(to: extent)),
+                         maskedMean(smooth, mask: region),
+                         maskedMean(candidates, mask: CIImage(color: .white).cropped(to: extent)),
+                         maskedMean(mask, mask: CIImage(color: .white).cropped(to: extent))))
+        }
         for _ in 0..<3 {
             mask = maximum(mask, multiplied(morphology(mask, "CIMorphologyMaximum", radius: max(2 * scale, 1)), weak))
         }
@@ -1108,8 +1296,12 @@ extension RenderEngine {
         // ---- Hair ----
         let flyaways = Retouching.automaticFlyawayRemovalEnabled
         let needsPerson = (flyaways && (value(.flyawayRemoval) > 0 || overlay == .hairBand)) || overlay == .clothing
+            || value(.dustRemoval) > 0
             || (value(.wrinkleReduction) > 0 && retouch[.fabricArea].isEmpty)
         let person = needsPerson ? subjectMasks.mask(.people, for: input, context: context, cacheKey: cacheKey) : nil
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            print("[flyaway-debug] enabled \(flyaways) value \(value(.flyawayRemoval)) person \(person != nil) faces \(faces.count)")
+        }
 
         if flyaways, let person, value(.flyawayRemoval) > 0 || overlay == .hairBand {
             // A close-up matte around each head: there, single loose hairs are
@@ -1122,7 +1314,9 @@ extension RenderEngine {
                 let centre = CGPoint(x: (box.x + box.width / 2) * w, y: (1 - box.y - box.height * 0.35) * h)
                 let area = CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side)
                 if let close = subjectMasks.detailedPeopleMask(for: input, in: area, context: context, cacheKey: cacheKey) {
-                    detailed = close.composited(over: detailed).cropped(to: extent)
+                    // Added to the whole matte, never replacing it: a close crop can miss
+                    // a white shirt that the whole-photo matte found.
+                    detailed = maximum(close.cropped(to: extent), detailed).cropped(to: extent)
                 }
             }
             // Search only outside the silhouette, around the head. The body of
@@ -1139,6 +1333,16 @@ extension RenderEngine {
                                         sensitivity: max(value(.flyawayRemoval), 0.5), scale: scale)
             if overlay == .hairBand { overlayMask = removal.mask }
             if value(.flyawayRemoval) > 0 { image = removal.image }
+            // Then the frizz along the outline itself (short, dense, curly), which
+            // the strand test leaves: it is neither isolated nor a long line.
+            var outline = dilated(person, radius: (15 + 85 * reach) * scale)
+            if !faces.isEmpty, let head = regionMask(faces.map { FaceGeometry.headShape($0, reach: reach) }, feather: 20) {
+                outline = multiplied(outline, head)
+            }
+            let frizz = removeFrizz(image, region: outline, person: detailed,
+                                    sensitivity: max(value(.flyawayRemoval), 0.5), scale: scale)
+            if overlay == .hairBand { overlayMask = maximum(removal.mask, frizz.mask) }
+            if value(.flyawayRemoval) > 0 { image = frizz.image }
         }
         if let mask = strokeMask(retouch[.hairAssisted], extent: extent, feather: 2 * scale) {
             // Under the brush, every thin strand is removed and rebuilt from around it.
@@ -1175,9 +1379,10 @@ extension RenderEngine {
 
         // ---- Magic Studio: removal ----
         if value(.dustRemoval) > 0 {
-            let cleaned = closeDarkSpots(image, radius: 1.6 * scale)
-            image = maskBlend(cleaned, over: image,
-                              mask: CIImage(color: CIColor(red: CGFloat(value(.dustRemoval)), green: 0, blue: 0)).cropped(to: extent))
+            // Only isolated specks on smooth areas (sensor dust, lint on a
+            // backdrop or sky); never fine detail such as lace, braids or weave,
+            // and never on people.
+            image = removeDust(image, sensitivity: value(.dustRemoval), avoid: person, scale: scale).image
         }
         if let mask = strokeMask(retouch[.objectRemoval], extent: extent, feather: 2.5 * scale) {
             image = filled(image, mask: mask, scale: scale)
