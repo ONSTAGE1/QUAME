@@ -140,6 +140,46 @@ func touched(_ a: Stats, _ b: Stats) -> Double {
     return Double(count) / Double(a.pixels.count / 3)
 }
 
+/// The photograph dimmed, with changed pixels in red; and the box around the
+/// densest changes (for a zoomed crop), in the photograph's pixels.
+func changeMap(_ a: Stats, _ b: Stats, before: CGImage) -> (image: CGImage, box: CGRect)? {
+    let side = 768
+    guard a.pixels.count == side * side * 3, b.pixels.count == a.pixels.count else { return nil }
+    var bytes = [UInt8](repeating: 255, count: side * side * 4)
+    var hits: [(Int, Int)] = []
+    for y in 0..<side {
+        for x in 0..<side {
+            let i = (y * side + x) * 3, o = (y * side + x) * 4
+            let d = max(abs(a.pixels[i] - b.pixels[i]), abs(a.pixels[i + 1] - b.pixels[i + 1]), abs(a.pixels[i + 2] - b.pixels[i + 2]))
+            let grey = UInt8((a.pixels[i] * 0.2 + a.pixels[i + 1] * 0.6 + a.pixels[i + 2] * 0.2) * 0.45)
+            if d > 3 {
+                bytes[o] = 255; bytes[o + 1] = 30; bytes[o + 2] = 30
+                hits.append((x, y))
+            } else {
+                bytes[o] = grey; bytes[o + 1] = grey; bytes[o + 2] = grey
+            }
+        }
+    }
+    guard !hits.isEmpty else { return nil }
+    // Densest 128-pixel window (of the 768 map), searched on a coarse grid.
+    var best = (0, 0, -1)
+    for gy in stride(from: 0, through: side - 128, by: 32) {
+        for gx in stride(from: 0, through: side - 128, by: 32) {
+            let c = hits.reduce(0) { $0 + ($1.0 >= gx && $1.0 < gx + 128 && $1.1 >= gy && $1.1 < gy + 128 ? 1 : 0) }
+            if c > best.2 { best = (gx, gy, c) }
+        }
+    }
+    let sx = CGFloat(before.width) / CGFloat(side), sy = CGFloat(before.height) / CGFloat(side)
+    // Stats rows are top-down (CGContext draws with the origin at the bottom, the buffer starts at the top).
+    let box = CGRect(x: CGFloat(best.0) * sx, y: CGFloat(best.1) * sy, width: 128 * sx, height: 128 * sy).integral
+    let provider = CGDataProvider(data: Data(bytes) as CFData)!
+    guard let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                              provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+    return (image, box)
+}
+
 func save(_ image: CGImage, _ url: URL) {
     guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else { return }
     CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
@@ -205,6 +245,15 @@ for path in arguments {
         if s.clippedWhite > base.clippedWhite + 0.2 && feature.name != "Background white" { notes.append("blown to white") }
         if seconds > 15 { notes.append("slow") }
         let file = String(format: "%02d-%@.jpg", index + 1, slug(feature.group + " " + feature.name))
+        if feature.group == "Retouch", area > 0, let map = changeMap(base, s, before: before) {
+            save(map.image, folder.appendingPathComponent(file.replacingOccurrences(of: ".jpg", with: "-changes.jpg")))
+            if let a = before.cropping(to: map.box), let b = after.cropping(to: map.box) {
+                save(a, folder.appendingPathComponent(file.replacingOccurrences(of: ".jpg", with: "-zoom-before.jpg")))
+                save(b, folder.appendingPathComponent(file.replacingOccurrences(of: ".jpg", with: "-zoom-after.jpg")))
+            }
+            print(String(format: "      changes around x %.0f–%.0f, y %.0f–%.0f (of %d × %d)",
+                         map.box.minX, map.box.maxX, map.box.minY, map.box.maxY, before.width, before.height))
+        }
         save(after, folder.appendingPathComponent(file))
         let line = String(format: "  %@ %@ / %@: %.1f s, change %@%@", notes.isEmpty ? "✓" : "!", feature.group, feature.name, seconds,
                           delta < 0 ? "n/a" : String(format: "%.4f, pixels touched %.3f%%", delta, area * 100), notes.isEmpty ? "" : " — " + notes.joined(separator: ", "))
