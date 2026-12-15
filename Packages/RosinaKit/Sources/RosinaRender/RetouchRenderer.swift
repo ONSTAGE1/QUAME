@@ -165,6 +165,27 @@ extension RenderEngine {
         a.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: b]).cropped(to: a.extent)
     }
 
+    private func minimum(_ a: CIImage, _ b: CIImage) -> CIImage {
+        a.applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: b]).cropped(to: a.extent)
+    }
+    /// Weighted (normalised) blur, as `averaged` inside straightenFabric.
+    private func normalisedBlur(_ x: CIImage, over weight: CIImage, radius: Double) -> CIImage {
+        ImageArithmetic.ratio(blur(multiplied(x, weight), radius: radius), blur(weight, radius: radius)).cropped(to: x.extent)
+    }
+    /// RGBA floats of `image` reduced to at most `side` pixels on the longer side (as fabricColours reads).
+    private func reducedPixels(_ image: CIImage, extent: CGRect, side: CGFloat = 384) -> [Float]? {
+        let reduce = min(1, side / max(extent.width, extent.height))
+        let small = image.cropped(to: extent).transformed(by: CGAffineTransform(scaleX: reduce, y: reduce))
+        let bounds = small.extent.integral
+        guard !bounds.isInfinite, !bounds.isNull, bounds.width >= 1, bounds.height >= 1 else { return nil }
+        let width = Int(bounds.width), height = Int(bounds.height)
+        var pixels = [Float](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            context.render(small, toBitmap: buffer.baseAddress!, rowBytes: width * 16, bounds: bounds, format: .RGBAf, colorSpace: nil)
+        }
+        return pixels
+    }
+
     /// 0 below `threshold`, rising to 1 over `softness` above it.
     private func thresholded(_ grey: CIImage, at threshold: Double, softness: Double) -> CIImage {
         let gain = CGFloat(1 / max(softness, 1e-4))
@@ -406,6 +427,149 @@ extension RenderEngine {
         return (maskBlend(fill, over: image, mask: soft), soft)
     }
 
+    // MARK: Gloss (leather, satin, PVC)
+
+    private struct GlossEvidence {
+        var candidate = 0.0, seed = 0.0, line = 0.0, texture = 0.0
+        var inner, luma, denoisedLuma, opened, envelope, excess, exclusion, background, hardDilated, seeds: CIImage?
+    }
+
+    /// Crease highlights: narrow, soft, neutral (white-light), elongated ridges above a lower envelope.
+    private func glossEvidence(_ image: CIImage, mask: CIImage, scale: Double, stopEarly: Bool) -> GlossEvidence {
+        var f = GlossEvidence()
+        guard ImageArithmetic.glossKernelsAvailable else { print("[fabric-debug] gloss kernels unavailable"); return f }
+        let extent = image.extent
+        let inner = thresholded(mask, at: 0.5, softness: 0.01)                                  // M
+        let luma = lumaImage(image).cropped(to: extent)
+        let denoisedLuma = normalisedBlur(luma, over: inner, radius: max(scale, 0.7))          // L_d
+        // Opening at r14: removes bright structures narrower than ~29 px; keeps sheen, valleys, colour steps.
+        // A bright wall outside the garment stops corners and thin parts from reading as valleys.
+        let reach = max(14 * scale, 3)
+        let walled = ImageArithmetic.addScaled(multiplied(denoisedLuma, inner), inverted(inner), by: 4).cropped(to: extent)
+        let opened = morphology(morphology(walled, "CIMorphologyMinimum", radius: reach), "CIMorphologyMaximum", radius: reach)
+        let envelope = normalisedBlur(opened, over: inner, radius: reach / 2)                  // B_o
+        let excess = ImageArithmetic.glossExcess(denoisedLuma, over: envelope).cropped(to: extent)   // X
+        f.candidate = maskedMean(thresholded(excess, at: 0.5, softness: 0.15), mask: inner)    // upper bound of the seed share
+        if stopEarly && f.candidate <= 0.005 { return f }
+        let exclusion = morphology(thresholded(excess, at: 0.2, softness: 0.2), "CIMorphologyMaximum", radius: max(3 * scale, 1))
+        let clear = multiplied(mask, inverted(exclusion))                                       // w_B
+        let denoised = blur(image, radius: max(scale, 0.7))
+        let background = normalisedBlur(denoised, over: clear, radius: max(10 * scale, 3))     // C_B
+        // Hardness: a print puts its whole edge into one pixel step; a soft ridge (sigma >= 2.4) at most ~0.4 of its peak.
+        let step = ImageArithmetic.neighbourStep(luma).cropped(to: extent)
+        if let p = reducedPixels(ImageArithmetic.pack(step, clear, inner), extent: extent) {
+            var steps: [Float] = []
+            for i in stride(from: 0, to: p.count, by: 4) where p[i + 1] > 0.5 && p[i + 2] > 0.5 { steps.append(p[i]) }
+            if steps.count >= 64 { steps.sort(); f.texture = Double(steps[steps.count / 2]) }
+        }
+        let peak = morphology(ImageArithmetic.glossPeak(luma, minus: envelope, within: inner).cropped(to: extent),
+                              "CIMorphologyMaximum", radius: max(3 * scale, 1))
+        let solid = thresholded(morphology(mask, "CIMorphologyMinimum", radius: max(3 * scale, 1)), at: 0.97, softness: 0.02)
+        let hard = ImageArithmetic.glossHardness(step: step, peak: peak, envelope: envelope, inner: solid, texture: f.texture).cropped(to: extent)
+        let hardDilated = dilated(hard, radius: max(16 * scale, 4))
+        let seeds = ImageArithmetic.glossSeeds(denoised: denoised, background: background, envelope: envelope, excess: excess,
+                                               hardDilated: hardDilated,
+                                               inner: multiplied(thresholded(mask, at: 0.9, softness: 0.09), inner)).cropped(to: extent)
+        f.seed = maskedMean(seeds, mask: inner)
+        f.inner = inner; f.luma = luma; f.denoisedLuma = denoisedLuma; f.opened = opened
+        f.envelope = envelope; f.excess = excess; f.exclusion = exclusion; f.background = background
+        f.hardDilated = hardDilated; f.seeds = seeds
+        if stopEarly && f.seed <= 0.005 { return f }
+        // Elongation (as in removeStrands): crease highlights run along the fold.
+        let line = thresholded(seeds, at: 0.5, softness: 0.01)
+        var support: CIImage?
+        for k in 0..<8 {
+            let along = line.clampedToExtent().applyingFilter("CIMotionBlur", parameters: [
+                kCIInputRadiusKey: max(24 * scale, 6), kCIInputAngleKey: Double(k) * .pi / 8]).cropped(to: extent)
+            support = support.map { maximum($0, along) } ?? along
+        }
+        f.line = maskedMean(multiplied(seeds, thresholded(support ?? line, at: 0.7, softness: 0.15)), mask: inner)
+        return f
+    }
+
+    /// For tests and diagnostics: the shares behind the gloss gate.
+    func glossShares(_ image: CIImage, mask: CIImage, scale: Double) -> (candidate: Double, seed: Double, line: Double) {
+        let f = glossEvidence(image, mask: mask, scale: scale, stopEarly: false)
+        return (f.candidate, f.seed, f.line)
+    }
+
+    /// Splits crease highlights off shiny cloth. nil (nothing to do) unless the gate finds them.
+    private func creaseSpecular(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
+                                debug: ((String, CIImage) -> Void)?) -> (matte: CIImage, sheen: CIImage, sheenWeight: CIImage)? {
+        let amount = min(max(amount, 0), 1)
+        guard amount > 0 else { return nil }
+        let f = glossEvidence(image, mask: mask, scale: scale, stopEarly: true)
+        if debug != nil {
+            print(String(format: "[fabric-debug] gloss candidate %.4f seed %.4f line %.4f texture %.5f",
+                         f.candidate, f.seed, f.line, f.texture))
+        }
+        guard f.line > 0.005, let inner = f.inner, let luma = f.luma, let denoisedLuma = f.denoisedLuma,
+              let envelope = f.envelope, let excess = f.excess, let exclusion = f.exclusion, let background = f.background,
+              let hardDilated = f.hardDilated, let seeds = f.seeds else { return nil }
+        let extent = image.extent
+        // R1 support: grow seeds along weaker excess (not into prints).
+        let weak = multiplied(multiplied(thresholded(excess, at: 0.05, softness: 0.1), inverted(hardDilated)), mask)
+        var grown = seeds
+        for _ in 0..<3 {
+            grown = maximum(grown, multiplied(morphology(grown, "CIMorphologyMaximum", radius: max(2 * scale, 1)), weak))
+        }
+        let support = multiplied(blur(morphology(grown, "CIMorphologyMaximum", radius: max(4 * scale, 1)), radius: max(2 * scale, 1))
+                                    .applyingFilter("CIColorClamp"), mask)                                         // Ta
+        // R2 removal envelope: min(opening, exclusion average), so a wide or clipped ridge is filled from both sides.
+        let clear = multiplied(mask, inverted(exclusion))
+        let near = normalisedBlur(denoisedLuma, over: clear, radius: max(10 * scale, 3))
+        let far = normalisedBlur(denoisedLuma, over: clear, radius: max(30 * scale, 8))
+        let cover = thresholded(blur(clear, radius: max(10 * scale, 3)), at: 0.1, softness: 0.2)
+        let baseline = minimum(envelope, maskBlend(near, over: far, mask: cover))                                  // B
+        // R3/R4 dye: the least-white 5% of local background colours.
+        let chromaLocal = ImageArithmetic.glossChroma(background).cropped(to: extent)
+        let dyeWeight = multiplied(multiplied(clear, inverted(hardDilated)), chromaLocal)
+        var dye: SIMD3<Double>?
+        if let colours = reducedPixels(background, extent: extent),
+           let weights = reducedPixels(ImageArithmetic.pack(dyeWeight, inner, inner), extent: extent), colours.count == weights.count {
+            var samples: [(white: Double, chroma: SIMD3<Double>)] = []
+            for i in stride(from: 0, to: colours.count, by: 4) where weights[i] > 0.5 && weights[i + 1] > 0.5 {
+                let c = SIMD3(Double(colours[i]), Double(colours[i + 1]), Double(colours[i + 2]))
+                let s = c.sum()
+                if s > 1e-5 { samples.append((c.min() / s, c / s)) }
+            }
+            if samples.count >= 64 {
+                samples.sort { $0.white < $1.white }
+                let chosen = samples.prefix(max(samples.count / 20, 1))
+                var k = chosen.reduce(SIMD3<Double>(repeating: 0)) { $0 + $1.chroma } / Double(chosen.count)
+                k /= k.sum()
+                if 3 * (k * k).sum() - 1 >= 0.06 { dye = k }
+            }
+        }
+        let zero = CIImage(color: CIColor.black).cropped(to: extent)
+        var split = zero, trust = zero, chroma = zero
+        if let dye {   // R5/R6 chromatic split and trust
+            split = ImageArithmetic.glossSplit(image, denoised: blur(image, radius: max(scale, 0.7)), support: support, dye: dye).cropped(to: extent)
+            let diffuseScale = normalisedBlur(split, over: clear, radius: max(10 * scale, 3))
+            trust = ImageArithmetic.glossTrust(split: split, diffuseScale: diffuseScale, mask: mask, hardDilated: hardDilated).cropped(to: extent)
+            chroma = chromaLocal
+        }
+        // R7 matte
+        let matte = ImageArithmetic.glossRemove(image, luma: luma, denoisedLuma: denoisedLuma, envelope: baseline, support: support,
+                                                split: split, trust: trust, chroma: chroma, background: background, amount: amount).cropped(to: extent)
+        // R8 broad sheen, chromatic only (on grey cloth it stays in the envelope).
+        var sheen = zero, sheenWeight = zero
+        if dye != nil {
+            let broadRadius = (16 + 64 * min(max(foldSize, 0), 1)) * scale
+            let near3 = blur(morphology(grown, "CIMorphologyMaximum", radius: max(3 * scale, 1)), radius: max(scale, 0.7)).applyingFilter("CIColorClamp")
+            let away = multiplied(trust, inverted(near3))
+            let fade = thresholded(blur(away, radius: broadRadius), at: 0.02, softness: 0.08)
+            sheen = multiplied(normalisedBlur(ImageArithmetic.glossSpecularPart(split).cropped(to: extent), over: away, radius: broadRadius), fade)
+            sheenWeight = multiplied(chroma, trust)
+        }
+        if debug != nil {
+            print("[fabric-debug] gloss on: " + (dye.map { String(format: "chromatic dye (%.3f %.3f %.3f) det %.2f", $0.x, $0.y, $0.z, 3 * ($0 * $0).sum() - 1) } ?? "achromatic"))
+            debug?("gloss-seeds", seeds); debug?("gloss-hard", hardDilated); debug?("gloss-support", support)
+            debug?("gloss-trust", trust); debug?("gloss-matte", matte); debug?("gloss-sheen", scaled(sheen, by: 10, alpha: 1))
+        }
+        return (matte, sheen, sheenWeight)
+    }
+
     /// Straightens creases in clothing. A crease is shading: the same dye made
     /// lighter or darker by the fold. So only brightness between a fine scale
     /// (weave, stitching) and a broad one (the body's form, set by `foldSize`)
@@ -416,8 +580,13 @@ extension RenderEngine {
     /// different colour or with hard edges are left untouched.
     func straightenFabric(_ image: CIImage, mask: CIImage, amount: Double, foldSize: Double, scale: Double,
                           debug: ((String, CIImage) -> Void)? = nil) -> CIImage {
-        straightenFabric(image, mask: mask, amount: amount, foldSize: foldSize, scale: scale, pass: 1, within: nil,
-                         debug: debug)
+        if let gloss = creaseSpecular(image, mask: mask, amount: amount, foldSize: foldSize, scale: scale, debug: debug) {
+            let straight = straightenFabric(gloss.matte, mask: mask, amount: amount, foldSize: foldSize, scale: scale,
+                                            pass: 1, within: nil, debug: debug)
+            return ImageArithmetic.glossAddWhite(straight, gloss.sheen, weight: gloss.sheenWeight, amount: min(max(amount, 0), 1))
+                .cropped(to: image.extent)
+        }
+        return straightenFabric(image, mask: mask, amount: amount, foldSize: foldSize, scale: scale, pass: 1, within: nil, debug: debug)
     }
 
     /// `within`: where an earlier pass straightened (its strength); a later

@@ -21,6 +21,34 @@ final class ImageArithmeticTests: XCTestCase {
         return out
     }
 
+    func testGlossKernelsCompileAndSplit() {
+        XCTAssertTrue(ImageArithmetic.glossKernelsAvailable)
+        let c = constant(0.5, 0.35, 0.25)   // 0.5 × dye (0.6, 0.3, 0.1) + 0.2 white
+        let s = pixel(ImageArithmetic.glossSplit(c, denoised: c, support: constant(1, 1, 1), dye: SIMD3(0.6, 0.3, 0.1)))
+        XCTAssertEqual(s[0], 0.5, accuracy: 1e-3); XCTAssertEqual(s[1], 0.2, accuracy: 1e-3); XCTAssertEqual(s[2], 0, accuracy: 1e-3)
+        let w = pixel(ImageArithmetic.glossAddWhite(constant(0.3, 0.15, 0.05), constant(0.2, 0.2, 0.2), weight: constant(1, 1, 1), amount: 1))
+        XCTAssertEqual(w[0], 0.5, accuracy: 1e-3); XCTAssertEqual(w[2], 0.25, accuracy: 1e-3)
+    }
+
+    /// Prints what the gloss thresholds assume of Core Image's filters.
+    func testFilterCalibrationForGloss() {
+        let size = CGRect(x: 0, y: 0, width: 96, height: 96)
+        let dot = CIImage(color: .white).cropped(to: CGRect(x: 48, y: 48, width: 1, height: 1))
+            .composited(over: CIImage(color: .black).cropped(to: size))
+        func row(_ i: CIImage) -> [Float] {
+            var out = [Float](repeating: 0, count: 96 * 4)
+            out.withUnsafeMutableBytes { context.render(i, toBitmap: $0.baseAddress!, rowBytes: 96 * 16,
+                bounds: CGRect(x: 0, y: 48, width: 96, height: 1), format: .RGBAf, colorSpace: nil) }
+            return stride(from: 0, to: out.count, by: 4).map { out[$0] }
+        }
+        func apply(_ name: String, _ p: [String: Any]) -> [Float] { row(dot.clampedToExtent().applyingFilter(name, parameters: p).cropped(to: size)) }
+        let g = apply("CIGaussianBlur", [kCIInputRadiusKey: 4]); let t = g.reduce(0, +)
+        let sigma = (g.enumerated().reduce(Float(0)) { $0 + $1.element * pow(Float($1.offset) - 48, 2) } / max(t, 1e-9)).squareRoot()
+        let m = apply("CIMorphologyMaximum", [kCIInputRadiusKey: 5]).filter { $0 > 0.5 }.count
+        let mb = apply("CIMotionBlur", [kCIInputRadiusKey: 8, kCIInputAngleKey: 0]).filter { $0 > 1e-4 }.count
+        print(String(format: "[calibration] CIGaussianBlur r4 sigma %.2f; CIMorphologyMaximum r5 width %d; CIMotionBlur r8 length %d", sigma, m, mb))
+    }
+
     func testAddScaled() {
         let p = pixel(ImageArithmetic.addScaled(constant(0.6, 0.5, 0.4), constant(0.2, 0.1, 0.4), by: -1, plus: 0.05))
         XCTAssertEqual(p[0], 0.45, accuracy: 1e-4); XCTAssertEqual(p[1], 0.45, accuracy: 1e-4)
