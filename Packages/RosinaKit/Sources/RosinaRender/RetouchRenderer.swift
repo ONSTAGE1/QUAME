@@ -267,7 +267,8 @@ extension RenderEngine {
                          maskedMean(mask, mask: all), maskedMean(multiplied(spots, smooth), mask: all)))
         }
         if let avoid { mask = multiplied(mask, inverted(dilated(thresholded(avoid, at: 0.3, softness: 0.1), radius: 4 * radius))) }
-        mask = morphology(mask, "CIMorphologyMaximum", radius: max(scale, 1))
+        // Cover the speck's soft edge too.
+        mask = morphology(thresholded(mask, at: 0.2, softness: 0.2), "CIMorphologyMaximum", radius: max(2.5 * scale, 1.5))
         let soft = scaled(blur(mask, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
         return (healed(image, target: soft, scale: scale), soft)
     }
