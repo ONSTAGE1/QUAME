@@ -146,7 +146,7 @@ for path in arguments {
     print("\n\(url.lastPathComponent)")
     html += "<h2>\(url.lastPathComponent)</h2>"
     if let analysis = analyzer.analyze(url: url) {
-        let score = Culling.score(analysis, weights: CullingWeights())
+        let score = Scoring.score(analysis, weights: CullingWeights())
         let flags = score.flags
         let line = String(format: "  Culling: score %.0f, sharpness %.0f, exposure %.0f, composition %.0f; flags %@",
                           score.total, score.sharpness * 100, score.exposure * 100, score.composition * 100,
