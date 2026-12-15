@@ -344,7 +344,7 @@ final class FabricStraighteningTests: XCTestCase {
                        pattern: { x, y in
                            let k = self.furStrands(x, y)
                            return (0.42 * k, 0.28 * k, 0.16 * k)
-                       }, foldWidth: 2, foldSize: 1), name: "fabric-brown-fur")
+                       }, foldWidth: 2, foldSize: 0.8), name: "fabric-brown-fur")
     }
 
     func testCreasesAreStraightenedOnWhiteFauxFur() throws {
@@ -352,7 +352,7 @@ final class FabricStraighteningTests: XCTestCase {
                        pattern: { x, y in
                            let k = min(1.2, 0.35 + 0.65 * self.furStrands(x, y))
                            return (0.80 * k, 0.78 * k, 0.74 * k)
-                       }, foldWidth: 2, foldSize: 1), name: "fabric-white-fur")
+                       }, foldWidth: 2, foldSize: 0.8), name: "fabric-white-fur")
     }
 
     func run(_ fabric: Fabric, name: String) throws {

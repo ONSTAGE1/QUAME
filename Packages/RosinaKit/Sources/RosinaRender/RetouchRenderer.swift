@@ -280,7 +280,9 @@ extension RenderEngine {
         let fabrics = clusters.prefix(6).filter { $0.share >= fabricShare }.count
         var sheenOf: [Int: Int] = [:]
         for j in fabrics..<centres.count {
-            if let i = (0..<fabrics).first(where: { Self.isSheen(centres[j], of: centres[$0]) }) { sheenOf[j] = i }
+            if let i = (0..<fabrics).first(where: { Self.isSheen(centres[j], of: centres[$0], textured: fabricShare > 0.04) }) {
+                sheenOf[j] = i
+            }
         }
         return (centres, fabrics, share, sheenOf)
     }
@@ -289,15 +291,18 @@ extension RenderEngine {
     /// light, and dark dyes turn greyer in deep shadow: the same cloth, moved
     /// straight toward grey (by at most a third of the way) at about the same
     /// brightness. A minor colour like that is part of the fabric, not a print.
-    static func isSheen(_ colour: SIMD3<Float>, of fabric: SIMD3<Float>) -> Bool {
-        guard abs(colour.z - fabric.z) < 0.15 else { return false }
+    /// In a textured cloth (`textured`: fur, whose tips are paler than its
+    /// roots) the shades of one fibre reach further: up to 70% of the way to
+    /// grey, at up to about 5× the brightness.
+    static func isSheen(_ colour: SIMD3<Float>, of fabric: SIMD3<Float>, textured: Bool = false) -> Bool {
+        guard abs(colour.z - fabric.z) < (textured ? 0.35 : 0.15) else { return false }
         let towardGrey = SIMD2(1 - fabric.x, 1 - fabric.y)
         let reach = (towardGrey * towardGrey).sum().squareRoot()
         guard reach > 0.3 else { return false }
         let unit = towardGrey / reach
         let d = SIMD2(colour.x - fabric.x, colour.y - fabric.y)
         let along = (d * unit).sum(), across = abs(d.x * unit.y - d.y * unit.x)
-        return along > 0 && along < reach / 3 && across < 0.06 + 0.15 * along
+        return along > 0 && along < reach * (textured ? 0.7 : 1.0 / 3) && across < 0.06 + 0.15 * along
     }
 
     /// k-means (k = 8, farthest-point start), then merging of near centres and
@@ -768,7 +773,7 @@ extension RenderEngine {
             // as well as lighter, white added to the dye. That white is split
             // from the shade (colour against the smooth cloth around it) and
             // taken out first; the shade is then measured without it.
-            if pileSheen && found.sheenOf.values.contains(index) {
+            if pileSheen && !finePattern && found.sheenOf.values.contains(index) {
                 let sheen = ImageArithmetic.pileSheen(fine: averaged(image, over: weight, radius: fabricFine),
                                                       broad: averaged(image, over: trusted, radius: broadRadius)).cropped(to: extent)
                 fine = difference(fine, sheen)
