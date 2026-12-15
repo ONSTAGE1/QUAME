@@ -752,8 +752,12 @@ extension RenderEngine {
                                          at: 1.0, softness: 0.25)
                 let flatter = thresholded(ImageArithmetic.relativeDifference(level, texture, floor: 1e-4),
                                           at: 1.0, softness: 0.25)
+                // (The margin stays as wide as a knit's even when broad folds
+                // measure coarser, or a print would leave a wide band of fur
+                // around it uncorrected.)
+                let margin = min(fabricDetect + fabricFine, max(8 * scale, 3) + max(6 * scale, 2))
                 weight = multiplied(weight, inverted(morphology(maximum(busier, flatter), "CIMorphologyMaximum",
-                                                                radius: fabricDetect + fabricFine)))
+                                                                radius: margin)))
             }
             func estimate(_ weight: CIImage) -> (fine: CIImage, detect: CIImage, broad: CIImage, trusted: CIImage) {
                 let fine = averaged(luma, over: weight, radius: fabricFine)
