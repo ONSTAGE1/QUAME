@@ -317,9 +317,9 @@ extension RenderEngine {
         let nearBackdrop = thresholded(boxBlur(certain, radius: 4 * reach), at: 0.12, softness: 0.08)
         // Never inside the matte: where Vision is sure it is a person, nothing is frizz.
         let outside = inverted(thresholded(person, at: 0.5, softness: 0.1))
-        // Frizz is seen against the backdrop: around it, much of what shows is backdrop.
+        // Frizz is seen against the backdrop: some backdrop shows around it.
         // Curls lying over a white shirt are surrounded by shirt, and are kept.
-        let openAround = thresholded(boxBlur(inverted(foreground), radius: 2 * reach), at: 0.3, softness: 0.1)
+        let openAround = thresholded(boxBlur(inverted(foreground), radius: 2 * reach), at: 0.1, softness: 0.05)
         var frizz = multiplied(multiplied(multiplied(multiplied(multiplied(foreground, inverted(solid)), region),
                                                      nearBackdrop), outside), openAround)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
