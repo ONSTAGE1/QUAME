@@ -223,6 +223,42 @@ extension RenderEngine {
         return ImageArithmetic.opaqueAverage(stacked).cropped(to: extent)
     }
 
+    // MARK: Dust removal
+
+    /// Removes isolated dark specks (sensor dust, lint) from smooth areas and
+    /// rebuilds them with the texture beside them. A dark detail counts as a
+    /// speck only when it is clearly darker than its surroundings, has few
+    /// other dark details near it (lace, braids, weave and text are dense) and
+    /// sits on a smooth surface.
+    ///
+    /// - Parameters:
+    ///   - sensitivity: 0...1; higher finds fainter specks.
+    ///   - avoid: an area to leave untouched (people), or nil.
+    func removeDust(_ image: CIImage, sensitivity: Double, avoid: CIImage? = nil, scale: Double)
+        -> (image: CIImage, mask: CIImage) {
+        let extent = image.extent
+        let sensitivity = min(max(sensitivity, 0), 1)
+        let luma = lumaImage(image).applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
+        let radius = max(3 * scale, 1.5)
+        let closed = morphology(morphology(luma, "CIMorphologyMaximum", radius: radius), "CIMorphologyMinimum", radius: radius)
+        let depth = difference(closed, luma)                       // how much darker than its surroundings
+        let all = CIImage(color: .white).cropped(to: extent)
+        let grain = maskedMean(absoluteDifference(luma, blur(luma, radius: max(1.5 * scale, 1))), mask: all) * 1.25
+        let threshold = max(0.015, (6 - 3 * sensitivity) * grain)
+        let spots = thresholded(depth, at: threshold, softness: threshold * 0.3)
+        // Isolated: little other dark detail nearby, even faint.
+        let detail = thresholded(depth, at: 0.4 * threshold, softness: 0.1 * threshold)
+        let sparse = inverted(thresholded(boxBlur(detail, radius: 8 * radius), at: 0.03, softness: 0.02))
+        // On a smooth surface.
+        let surface = boxBlur(absoluteDifference(closed, blur(closed, radius: 4 * radius)), radius: 4 * radius)
+        let smooth = inverted(thresholded(surface, at: max(0.01, 3 * grain), softness: 0.008))
+        var mask = multiplied(multiplied(spots, sparse), smooth)
+        if let avoid { mask = multiplied(mask, inverted(dilated(thresholded(avoid, at: 0.3, softness: 0.1), radius: 4 * radius))) }
+        mask = morphology(mask, "CIMorphologyMaximum", radius: max(scale, 1))
+        let soft = scaled(blur(mask, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
+        return (healed(image, target: soft, scale: scale), soft)
+    }
+
     // MARK: Strand removal
 
     /// The mean of a grey image's red channel over a mask (weights 0...1).
@@ -1128,6 +1164,7 @@ extension RenderEngine {
         // ---- Hair ----
         let flyaways = Retouching.automaticFlyawayRemovalEnabled
         let needsPerson = (flyaways && (value(.flyawayRemoval) > 0 || overlay == .hairBand)) || overlay == .clothing
+            || value(.dustRemoval) > 0
             || (value(.wrinkleReduction) > 0 && retouch[.fabricArea].isEmpty)
         let person = needsPerson ? subjectMasks.mask(.people, for: input, context: context, cacheKey: cacheKey) : nil
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
@@ -1198,9 +1235,10 @@ extension RenderEngine {
 
         // ---- Magic Studio: removal ----
         if value(.dustRemoval) > 0 {
-            let cleaned = closeDarkSpots(image, radius: 1.6 * scale)
-            image = maskBlend(cleaned, over: image,
-                              mask: CIImage(color: CIColor(red: CGFloat(value(.dustRemoval)), green: 0, blue: 0)).cropped(to: extent))
+            // Only isolated specks on smooth areas (sensor dust, lint on a
+            // backdrop or sky); never fine detail such as lace, braids or weave,
+            // and never on people.
+            image = removeDust(image, sensitivity: value(.dustRemoval), avoid: person, scale: scale).image
         }
         if let mask = strokeMask(retouch[.objectRemoval], extent: extent, feather: 2.5 * scale) {
             image = filled(image, mask: mask, scale: scale)
