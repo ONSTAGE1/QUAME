@@ -10,41 +10,192 @@ func fittedFrame(for imageSize: CGSize, in size: CGSize) -> CGRect {
     return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
 }
 
+/// Zoom and pan for a canvas that draws the whole photograph: shared by the
+/// brush and spot-healing canvases.
+///
+/// Zoom with the buttons, ⌘+/⌘−, a pinch or ⌘-scroll; pan by scrolling, or by
+/// dragging with the hand (button, or hold Space).
+final class CanvasZoom: ObservableObject {
+    /// Magnification relative to fitting the whole photograph.
+    @Published var zoom: CGFloat = 1
+    @Published var pan: CGSize = .zero
+    @Published var handTool = false
+    @Published var spaceHeld = false
+    var pinchStart: CGFloat?
+    var panStart: CGSize?
+    var hovering = false
+    var viewSize: CGSize = .zero
+    var image: NSImage?
+    private var monitors: [Any] = []
+
+    var panning: Bool { handTool || spaceHeld }
+
+    /// Where the photograph is drawn at the current zoom and pan.
+    func zoomedFrame(_ fit: CGRect, in size: CGSize) -> CGRect {
+        let width = fit.width * zoom, height = fit.height * zoom
+        let offset = clampedPan(pan, fit: fit, in: size)
+        return CGRect(x: size.width / 2 + offset.width - width / 2, y: size.height / 2 + offset.height - height / 2,
+                      width: width, height: height)
+    }
+
+    /// Keeps the photograph covering the view while zoomed in.
+    func clampedPan(_ pan: CGSize, fit: CGRect, in size: CGSize) -> CGSize {
+        let limitX = max(0, (fit.width * zoom - size.width) / 2)
+        let limitY = max(0, (fit.height * zoom - size.height) / 2)
+        return CGSize(width: min(max(pan.width, -limitX), limitX), height: min(max(pan.height, -limitY), limitY))
+    }
+
+    /// Zooms about the centre of the view, keeping the same spot in the middle.
+    func setZoom(_ value: CGFloat, fit: CGRect, in size: CGSize) {
+        let maximum = max(1, actualPixelsZoom(fit) * 16)
+        let target = min(max(value, 1), maximum)
+        let ratio = target / max(zoom, 0.0001)
+        let offset = clampedPan(pan, fit: fit, in: size)
+        zoom = target
+        pan = clampedPan(CGSize(width: offset.width * ratio, height: offset.height * ratio), fit: fit, in: size)
+    }
+
+    func zoomToFit() { zoom = 1; pan = .zero }
+
+    /// Pans while dragging with the hand.
+    func dragPan(by translation: CGSize) {
+        let start = panStart ?? pan
+        panStart = start
+        pan = CGSize(width: start.width + translation.width, height: start.height + translation.height)
+    }
+
+    /// Ends a hand drag; false if no drag was panning.
+    func endPan(fit: CGRect, in size: CGSize) -> Bool {
+        guard panStart != nil else { return false }
+        panStart = nil
+        pan = clampedPan(pan, fit: fit, in: size)
+        return true
+    }
+
+    private var pixelWidth: CGFloat {
+        guard let image else { return 0 }
+        if let rep = image.representations.first, rep.pixelsWide > 0 { return CGFloat(rep.pixelsWide) }
+        return image.size.width
+    }
+
+    private var backingScale: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
+
+    /// The zoom at which one photograph pixel fills one screen pixel.
+    func actualPixelsZoom(_ fit: CGRect) -> CGFloat {
+        guard fit.width > 0, pixelWidth > 0 else { return 1 }
+        return pixelWidth / (fit.width * backingScale)
+    }
+
+    /// Screen pixels per photograph pixel, as a percentage.
+    func percent(_ fit: CGRect) -> Double {
+        guard pixelWidth > 0 else { return 100 }
+        return Double(fit.width * zoom * backingScale / pixelWidth * 100)
+    }
+
+    /// Scrolling pans (⌘-scroll zooms) and Space held down pans, while the
+    /// pointer is over the canvas.
+    func installMonitors() {
+        removeMonitors()
+        if let scroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            guard let self, self.hovering, let image = self.image else { return event }
+            let fit = fittedFrame(for: image.size, in: self.viewSize)
+            if event.modifierFlags.contains(.command) {
+                self.setZoom(self.zoom * (event.scrollingDeltaY > 0 ? 1.1 : 1 / 1.1), fit: fit, in: self.viewSize)
+            } else {
+                let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
+                self.pan = self.clampedPan(CGSize(width: self.pan.width + event.scrollingDeltaX * step,
+                                                  height: self.pan.height + event.scrollingDeltaY * step),
+                                           fit: fit, in: self.viewSize)
+            }
+            return nil
+        }) { monitors.append(scroll) }
+        if let keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp], handler: { [weak self] event in
+            guard let self, event.keyCode == 49, self.hovering || self.spaceHeld else { return event }   // Space
+            self.spaceHeld = event.type == .keyDown
+            return nil
+        }) { monitors.append(keys) }
+    }
+
+    func removeMonitors() {
+        monitors.forEach { NSEvent.removeMonitor($0) }
+        monitors.removeAll()
+    }
+
+    deinit { removeMonitors() }
+}
+
+extension View {
+    /// Pinch, the zoom bar, menu zoom commands, hover tracking and the scroll and
+    /// Space monitors for a zoomable canvas. Apply inside the GeometryReader.
+    func zoomableCanvas(_ state: CanvasZoom, image: NSImage, fit: CGRect, size: CGSize) -> some View {
+        self
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        let start = state.pinchStart ?? state.zoom
+                        state.pinchStart = start
+                        state.setZoom(start * value.magnification, fit: fit, in: size)
+                    }
+                    .onEnded { _ in state.pinchStart = nil }
+            )
+            .onContinuousHover { phase in
+                if case .active = phase { state.hovering = true } else { state.hovering = false }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                ZoomControls(percent: state.percent(fit),
+                             zoomOut: { state.setZoom(state.zoom / 1.5, fit: fit, in: size) },
+                             zoomIn: { state.setZoom(state.zoom * 1.5, fit: fit, in: size) },
+                             fit: { state.zoomToFit() },
+                             actual: { state.setZoom(state.actualPixelsZoom(fit), fit: fit, in: size) },
+                             extra: AnyView(HandToggle(state: state)))
+                    .padding(10)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .rosinaZoomIn)) { _ in state.setZoom(state.zoom * 1.5, fit: fit, in: size) }
+            .onReceive(NotificationCenter.default.publisher(for: .rosinaZoomOut)) { _ in state.setZoom(state.zoom / 1.5, fit: fit, in: size) }
+            .onReceive(NotificationCenter.default.publisher(for: .rosinaZoomFit)) { _ in state.zoomToFit() }
+            .onReceive(NotificationCenter.default.publisher(for: .rosinaZoomActual)) { _ in
+                state.setZoom(state.actualPixelsZoom(fit), fit: fit, in: size)
+            }
+            .onAppear { state.viewSize = size; state.image = image; state.installMonitors() }
+            .onChange(of: size) { _, newSize in state.viewSize = newSize }
+            .onChange(of: image) { _, newImage in state.image = newImage }
+            .onDisappear { state.removeMonitors() }
+    }
+}
+
+/// The hand (pan) button in the zoom bar.
+private struct HandToggle: View {
+    @ObservedObject var state: CanvasZoom
+    var body: some View {
+        Toggle(isOn: $state.handTool) { Image(systemName: "hand.raised").font(.system(size: 13)) }
+            .toggleStyle(.button)
+            .help("Pan: drag to move around the zoomed photograph (or hold Space)")
+    }
+}
+
 /// Painting surface for the retouching brushes. The image shown here is the
 /// unrotated, uncropped photograph, so each stroke is stored in the
 /// photograph's own coordinates.
 ///
-/// Zoom with the buttons, ⌘+/⌘−, a pinch or ⌘-scroll; pan by scrolling, or by
-/// dragging with the hand (button, or hold Space). The brush keeps its size on
-/// screen, so zooming in paints finer strokes: single hairs can be traced.
+/// The brush keeps its size on screen, so zooming in paints finer strokes:
+/// single hairs can be traced.
 struct BrushCanvasView: View {
     @EnvironmentObject private var develop: DevelopViewModel
     let image: NSImage
     /// Receives each finished stroke.
     let onStroke: (BrushStroke) -> Void
     @State private var current: [CGPoint] = []
-    /// Magnification relative to fitting the whole photograph.
-    @State private var zoom: CGFloat = 1
-    @State private var pan: CGSize = .zero
-    @State private var pinchStart: CGFloat?
-    @State private var panStart: CGSize?
-    @State private var handTool = false
-    @State private var spaceHeld = false
-    @State private var hovering = false
-    @State private var monitors: [Any] = []
-    @State private var viewSize: CGSize = .zero
-
-    private var panning: Bool { handTool || spaceHeld }
+    @StateObject private var view = CanvasZoom()
 
     var body: some View {
         GeometryReader { geometry in
             let fit = fittedFrame(for: image.size, in: geometry.size)
-            let frame = zoomedFrame(fit, in: geometry.size)
+            let frame = view.zoomedFrame(fit, in: geometry.size)
             let screenRadius = CGFloat(develop.brushRadius) * max(fit.width, fit.height)
             ZStack(alignment: .topLeading) {
                 Image(nsImage: image)
                     .resizable()
-                    .interpolation(percent(fit) > 200 ? .none : .high)
+                    .interpolation(view.percent(fit) > 200 ? .none : .high)
                     .frame(width: frame.width, height: frame.height)
                     .position(x: frame.midX, y: frame.midY)
                 Path { path in
@@ -62,19 +213,13 @@ struct BrushCanvasView: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if panning {
-                            let start = panStart ?? pan
-                            panStart = start
-                            pan = CGSize(width: start.width + value.translation.width,
-                                         height: start.height + value.translation.height)
-                            return
-                        }
+                        if view.panning { view.dragPan(by: value.translation); return }
                         guard frame.contains(value.location) else { return }
                         if let last = current.last, hypot(last.x - value.location.x, last.y - value.location.y) < 2 { return }
                         current.append(value.location)
                     }
                     .onEnded { _ in
-                        if panStart != nil { panStart = nil; pan = clampedPan(pan, fit: fit, in: geometry.size); return }
+                        if view.endPan(fit: fit, in: geometry.size) { return }
                         guard frame.width > 0, frame.height > 0, !current.isEmpty else { return }
                         let points = current.map {
                             CurvePoint(x: Double(($0.x - frame.minX) / frame.width),
@@ -82,118 +227,13 @@ struct BrushCanvasView: View {
                         }
                         current = []
                         // Same size on screen: a finer stroke on the photograph when zoomed in.
-                        onStroke(BrushStroke(points: points, radius: develop.brushRadius / Double(zoom)))
+                        onStroke(BrushStroke(points: points, radius: develop.brushRadius / Double(view.zoom)))
                     }
             )
-            .simultaneousGesture(
-                MagnifyGesture()
-                    .onChanged { value in
-                        let start = pinchStart ?? zoom
-                        pinchStart = start
-                        setZoom(start * value.magnification, fit: fit, in: geometry.size)
-                    }
-                    .onEnded { _ in pinchStart = nil }
-            )
-            .onContinuousHover { phase in
-                if case .active = phase { hovering = true } else { hovering = false }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                ZoomControls(percent: percent(fit),
-                             zoomOut: { setZoom(zoom / 1.5, fit: fit, in: geometry.size) },
-                             zoomIn: { setZoom(zoom * 1.5, fit: fit, in: geometry.size) },
-                             fit: { zoom = 1; pan = .zero },
-                             actual: { setZoom(actualPixelsZoom(fit), fit: fit, in: geometry.size) },
-                             extra: AnyView(
-                                Toggle(isOn: $handTool) { Image(systemName: "hand.raised").font(.system(size: 13)) }
-                                    .toggleStyle(.button)
-                                    .help("Pan: drag to move around the zoomed photograph (or hold Space)")))
-                    .padding(10)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .rosinaZoomIn)) { _ in setZoom(zoom * 1.5, fit: fit, in: geometry.size) }
-            .onReceive(NotificationCenter.default.publisher(for: .rosinaZoomOut)) { _ in setZoom(zoom / 1.5, fit: fit, in: geometry.size) }
-            .onReceive(NotificationCenter.default.publisher(for: .rosinaZoomFit)) { _ in zoom = 1; pan = .zero }
-            .onReceive(NotificationCenter.default.publisher(for: .rosinaZoomActual)) { _ in
-                setZoom(actualPixelsZoom(fit), fit: fit, in: geometry.size)
-            }
-            .onAppear { viewSize = geometry.size }
-            .onChange(of: geometry.size) { _, size in viewSize = size }
+            .zoomableCanvas(view, image: image, fit: fit, size: geometry.size)
         }
         .padding(20)
         .background(Theme.background)
-        .onAppear(perform: installMonitors)
-        .onDisappear(perform: removeMonitors)
-    }
-
-    /// Where the photograph is drawn at the current zoom and pan.
-    private func zoomedFrame(_ fit: CGRect, in size: CGSize) -> CGRect {
-        let width = fit.width * zoom, height = fit.height * zoom
-        let offset = clampedPan(pan, fit: fit, in: size)
-        return CGRect(x: size.width / 2 + offset.width - width / 2, y: size.height / 2 + offset.height - height / 2,
-                      width: width, height: height)
-    }
-
-    /// Keeps the photograph covering the view while zoomed in.
-    private func clampedPan(_ pan: CGSize, fit: CGRect, in size: CGSize) -> CGSize {
-        let limitX = max(0, (fit.width * zoom - size.width) / 2)
-        let limitY = max(0, (fit.height * zoom - size.height) / 2)
-        return CGSize(width: min(max(pan.width, -limitX), limitX), height: min(max(pan.height, -limitY), limitY))
-    }
-
-    /// Zooms about the centre of the view, keeping the same spot in the middle.
-    private func setZoom(_ value: CGFloat, fit: CGRect, in size: CGSize) {
-        let maximum = max(1, actualPixelsZoom(fit) * 16)
-        let target = min(max(value, 1), maximum)
-        let ratio = target / max(zoom, 0.0001)
-        let offset = clampedPan(pan, fit: fit, in: size)
-        zoom = target
-        pan = clampedPan(CGSize(width: offset.width * ratio, height: offset.height * ratio), fit: fit, in: size)
-    }
-
-    private var pixelWidth: CGFloat {
-        if let rep = image.representations.first, rep.pixelsWide > 0 { return CGFloat(rep.pixelsWide) }
-        return image.size.width
-    }
-
-    private var backingScale: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
-
-    /// The zoom at which one photograph pixel fills one screen pixel.
-    private func actualPixelsZoom(_ fit: CGRect) -> CGFloat {
-        guard fit.width > 0 else { return 1 }
-        return pixelWidth / (fit.width * backingScale)
-    }
-
-    /// Screen pixels per photograph pixel, as a percentage.
-    private func percent(_ fit: CGRect) -> Double {
-        guard pixelWidth > 0 else { return 100 }
-        return Double(fit.width * zoom * backingScale / pixelWidth * 100)
-    }
-
-    /// Scrolling pans (⌘-scroll zooms) and Space held down pans, while the
-    /// pointer is over the canvas.
-    private func installMonitors() {
-        removeMonitors()
-        if let scroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { event in
-            guard hovering else { return event }
-            let fit = fittedFrame(for: image.size, in: viewSize)
-            if event.modifierFlags.contains(.command) {
-                setZoom(zoom * (event.scrollingDeltaY > 0 ? 1.1 : 1 / 1.1), fit: fit, in: viewSize)
-            } else {
-                let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
-                pan = clampedPan(CGSize(width: pan.width + event.scrollingDeltaX * step,
-                                        height: pan.height + event.scrollingDeltaY * step), fit: fit, in: viewSize)
-            }
-            return nil
-        }) { monitors.append(scroll) }
-        if let keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp], handler: { event in
-            guard event.keyCode == 49, hovering || spaceHeld else { return event }   // Space
-            spaceHeld = event.type == .keyDown
-            return nil
-        }) { monitors.append(keys) }
-    }
-
-    private func removeMonitors() {
-        monitors.forEach { NSEvent.removeMonitor($0) }
-        monitors.removeAll()
     }
 }
 
@@ -257,18 +297,22 @@ struct CompareSliderView: View {
 
 /// Spot removal: click to remove a spot; drag a source circle to choose where
 /// it is copied from. Circles are drawn on the whole, unrotated photograph.
+/// Zooms and pans like the brush canvas, so small blemishes can be placed exactly.
 struct SpotCanvasView: View {
     @EnvironmentObject private var develop: DevelopViewModel
     let image: NSImage
     @State private var draggingSource: UUID?
+    @StateObject private var view = CanvasZoom()
 
     var body: some View {
         GeometryReader { geometry in
-            let frame = fittedFrame(for: image.size, in: geometry.size)
+            let fit = fittedFrame(for: image.size, in: geometry.size)
+            let frame = view.zoomedFrame(fit, in: geometry.size)
             let longest = max(frame.width, frame.height)
             ZStack(alignment: .topLeading) {
                 Image(nsImage: image)
                     .resizable()
+                    .interpolation(view.percent(fit) > 200 ? .none : .high)
                     .frame(width: frame.width, height: frame.height)
                     .position(x: frame.midX, y: frame.midY)
                 ForEach(develop.settings.spots) { spot in
@@ -307,11 +351,22 @@ struct SpotCanvasView: View {
                                 }
                         )
                 }
+                // While panning, the circles don't take the drag.
+                .allowsHitTesting(!view.panning)
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
             .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { value in
+                        if view.panning { view.dragPan(by: value.translation) }
+                    }
+                    .onEnded { _ in _ = view.endPan(fit: fit, in: geometry.size) }
+            )
             .simultaneousGesture(
                 SpatialTapGesture().onEnded { value in
-                    guard frame.contains(value.location), frame.width > 0, frame.height > 0 else { return }
+                    guard !view.panning, frame.contains(value.location), frame.width > 0, frame.height > 0 else { return }
                     // A tap on an existing spot selects it (handled above); elsewhere adds a spot.
                     let x = Double((value.location.x - frame.minX) / frame.width)
                     let y = Double((value.location.y - frame.minY) / frame.height)
@@ -324,6 +379,7 @@ struct SpotCanvasView: View {
                     }
                 }
             )
+            .zoomableCanvas(view, image: image, fit: fit, size: geometry.size)
         }
         .padding(20)
         .background(Theme.background)
