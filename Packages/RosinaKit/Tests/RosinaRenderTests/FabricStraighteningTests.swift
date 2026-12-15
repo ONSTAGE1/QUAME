@@ -393,6 +393,8 @@ final class FabricStraighteningTests: XCTestCase {
         var outsideChange: [Double] = []
         var flatAfter: [Double] = []   // texture where there is no crease
         var sumAfter = (0.0, 0.0, 0.0), sumTruth = (0.0, 0.0, 0.0)
+        var parts = [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]   // shadow, sheen only, raised
+        var signed = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
         for y in 0..<n {
             for x in 0..<n - 1 {
                 let i = y * n + x
@@ -403,6 +405,9 @@ final class FabricStraighteningTests: XCTestCase {
                     let rim = pileRim(fabric, x, y) * (fabric.velvet?.rim ?? 0)
                     if shade > 0.05 || shine > 0.004 || rim > 0.05 {
                         creaseBefore.append(err(before, truth, i)); creaseAfter.append(err(after, truth, i))
+                        let part = rim > 0.05 && shade < 0.05 ? 1 : (shading(fabric, x, y) < 1 ? 0 : 2)
+                        parts[part].0 += err(after, truth, i); parts[part].1 += 1
+                        for ch in 0..<3 { signed[part][ch] += Double(after[i * 4 + ch]) - Double(truth[i * 4 + ch]) }
                     } else if shade < 0.01 && shine < 0.0005 && rim < 0.01 {
                         flatAfter.append(err(after, truth, i))
                     }
@@ -426,6 +431,10 @@ final class FabricStraighteningTests: XCTestCase {
                              weaveAfter / max(weaveTruth, 1), mean(flatAfter), mean(logoBefore), mean(logoAfter), mean(textBefore), mean(textAfter),
                              outsideChange.max() ?? 0, colourShift, brightnessShift)
         print(summary)
+        print(String(format: "[%@] crease error by part: shadow %.4f (%d px, rgb %+.1f %+.1f %+.1f), sheen only %.4f (%d px, rgb %+.1f %+.1f %+.1f), raised %.4f (%d px, rgb %+.1f %+.1f %+.1f)",
+                     name, parts[0].0 / max(parts[0].1, 1), Int(parts[0].1), signed[0][0] / max(parts[0].1, 1), signed[0][1] / max(parts[0].1, 1), signed[0][2] / max(parts[0].1, 1),
+                     parts[1].0 / max(parts[1].1, 1), Int(parts[1].1), signed[1][0] / max(parts[1].1, 1), signed[1][1] / max(parts[1].1, 1), signed[1][2] / max(parts[1].1, 1),
+                     parts[2].0 / max(parts[2].1, 1), Int(parts[2].1), signed[2][0] / max(parts[2].1, 1), signed[2][1] / max(parts[2].1, 1), signed[2][2] / max(parts[2].1, 1)))
 
         if fabric.checkCreases {
             XCTAssertLessThan(mean(creaseAfter), mean(creaseBefore) * 0.3, summary)
