@@ -28,15 +28,21 @@ final class FabricStraighteningTests: XCTestCase {
         Crease(angle: -1.1, offset: 640, width: 9, depth: -0.28),
     ]
 
+    /// The creases of this garment: thick cloth (fur) folds wider.
+    func folds(_ fabric: Fabric) -> [Crease] {
+        (creases + fabric.extraCreases).map {
+            Crease(angle: $0.angle, offset: $0.offset, width: $0.width * fabric.foldWidth, depth: $0.depth)
+        }
+    }
+
     func fold(_ c: Crease, _ x: Int, _ y: Int) -> Double {
         let d = Double(x) * sin(c.angle) + Double(y) * cos(c.angle) - c.offset
         return 1 + c.depth * exp(-d * d / (2 * c.width * c.width))
     }
 
-    func shading(_ x: Int, _ y: Int, _ extra: [Crease] = []) -> Double {
+    func shading(_ fabric: Fabric, _ x: Int, _ y: Int) -> Double {
         var s = 1.0
-        for c in creases { s *= fold(c, x, y) }
-        for c in extra { s *= fold(c, x, y) }
+        for c in folds(fabric) { s *= fold(c, x, y) }
         return s
     }
 
@@ -55,7 +61,7 @@ final class FabricStraighteningTests: XCTestCase {
     func specular(_ fabric: Fabric, _ x: Int, _ y: Int) -> Double {
         guard let g = fabric.gloss else { return 0 }
         var h = 0.0
-        for c in creases + fabric.extraCreases {
+        for c in folds(fabric) {
             let d = Double(x) * sin(c.angle) + Double(y) * cos(c.angle) - c.offset
             let centre = c.depth < 0 ? 0.9 * c.width : 0
             let sigma = (c.depth < 0 ? g.valley : g.ridge) * c.width
@@ -69,7 +75,7 @@ final class FabricStraighteningTests: XCTestCase {
     func pileRim(_ fabric: Fabric, _ x: Int, _ y: Int) -> Double {
         guard fabric.velvet != nil else { return 0 }
         var h = 0.0
-        for c in creases + fabric.extraCreases {
+        for c in folds(fabric) {
             let d = Double(x) * sin(c.angle) + Double(y) * cos(c.angle) - c.offset
             let sigma = 0.55 * c.width, centre = 1.3 * c.width
             let strength = 0.6 + 0.4 * abs(c.depth) / 0.35
@@ -92,6 +98,8 @@ final class FabricStraighteningTests: XCTestCase {
         var gloss: Gloss? = nil
         var velvet: Velvet? = nil
         var extraCreases: [Crease] = []
+        var foldWidth = 1.0                          // crease widths × this (thick cloth)
+        var foldSize = 0.4                           // the Fold Size setting used
         var checkCreases = true                      // false: assert only prints, outside, flat, weave, colour, brightness
     }
 
@@ -124,7 +132,7 @@ final class FabricStraighteningTests: XCTestCase {
                 var rgb = (0.85, 0.85, 0.85)
                 if inside(garment, x, y) {
                     let weave = (x + y) % 2 == 0 ? 1.06 : 0.94
-                    let s = creased ? shading(x, y, fabric.extraCreases) : 1
+                    let s = creased ? shading(fabric, x, y) : 1
                     let c = fabric.pattern?(x, y) ?? (x >= Int(garment.midX) ? (fabric.second ?? fabric.colour) : fabric.colour)
                     let grain = 1 + fabric.noise * noise(x, y) / max(c.1, 0.01)
                     let leather = 1 + fabric.grain * noise(x / 2, y / 2 + 2000)
@@ -322,7 +330,8 @@ final class FabricStraighteningTests: XCTestCase {
     }
 
     /// Fur: long strands (2 px across, about 20 px along, leaning) with dark
-    /// gaps between clumps. A fold shades the fur like any cloth.
+    /// gaps between clumps. Thick fur folds broadly (twice as wide), and is
+    /// straightened with the Fold Size raised to match.
     func furStrands(_ x: Int, _ y: Int) -> Double {
         let lean = y / 4
         let strand = self.noise((x + lean) / 2, (y + ((x + lean) / 2) * 7) / 20 + 5000)
@@ -335,7 +344,7 @@ final class FabricStraighteningTests: XCTestCase {
                        pattern: { x, y in
                            let k = self.furStrands(x, y)
                            return (0.42 * k, 0.28 * k, 0.16 * k)
-                       }), name: "fabric-brown-fur")
+                       }, foldWidth: 2, foldSize: 0.8), name: "fabric-brown-fur")
     }
 
     func testCreasesAreStraightenedOnWhiteFauxFur() throws {
@@ -343,7 +352,7 @@ final class FabricStraighteningTests: XCTestCase {
                        pattern: { x, y in
                            let k = min(1.2, 0.35 + 0.65 * self.furStrands(x, y))
                            return (0.80 * k, 0.78 * k, 0.74 * k)
-                       }), name: "fabric-white-fur")
+                       }, foldWidth: 2, foldSize: 0.8), name: "fabric-white-fur")
     }
 
     func run(_ fabric: Fabric, name: String) throws {
@@ -363,7 +372,7 @@ final class FabricStraighteningTests: XCTestCase {
 
         let started = Date()
         let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-        let result = engine.straightenFabric(input, mask: mask, amount: 1, foldSize: 0.4, scale: 1) { label, map in
+        let result = engine.straightenFabric(input, mask: mask, amount: 1, foldSize: fabric.foldSize, scale: 1) { label, map in
             if let picture = engine.context.createCGImage(map.cropped(to: input.extent), from: input.extent,
                                                           format: .RGBA8, colorSpace: sRGBSpace) {
                 self.save(picture, name + "-debug-" + label)
@@ -390,7 +399,7 @@ final class FabricStraighteningTests: XCTestCase {
                 if inside(garment, x, y, inset: 12), !inside(logo.insetBy(dx: -12, dy: -12), x, y),
                    !inside(text.insetBy(dx: -12, dy: -12), x, y),
                    fabric.second == nil || abs(x - Int(garment.midX)) > 8 {
-                    let shade = abs(shading(x, y, fabric.extraCreases) - 1), shine = specular(fabric, x, y)
+                    let shade = abs(shading(fabric, x, y) - 1), shine = specular(fabric, x, y)
                     let rim = pileRim(fabric, x, y) * (fabric.velvet?.rim ?? 0)
                     if shade > 0.05 || shine > 0.004 || rim > 0.05 {
                         creaseBefore.append(err(before, truth, i)); creaseAfter.append(err(after, truth, i))

@@ -306,11 +306,27 @@ extension RenderEngine {
         }
         // Merge centres that differ only as folds and light make a single
         // fabric differ: similar colour, and brightness within about 8×.
+        // Velvet and other pile also turn a little paler where a fold catches
+        // the light (the pile's own sheen): a centre a little lighter (up to
+        // about 1.75×) and moved straight toward grey, by at most a third of
+        // the way, is that sheen, not a print.
+        func sheen(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Bool {
+            let (base, pale) = a.z <= b.z ? (a, b) : (b, a)
+            guard pale.z - base.z < 0.12 else { return false }
+            let towardGrey = SIMD2(1 - base.x, 1 - base.y)
+            let reach = (towardGrey * towardGrey).sum().squareRoot()
+            guard reach > 0.3 else { return false }
+            let unit = towardGrey / reach
+            let d = SIMD2(pale.x - base.x, pale.y - base.y)
+            let along = (d * unit).sum(), across = abs(d.x * unit.y - d.y * unit.x)
+            return along > 0 && along < reach / 3 && across < 0.06 + 0.15 * along
+        }
         var merged: [(centre: SIMD3<Float>, count: Int)] = []
         for (centre, count) in zip(centres, counts) where count > 0 {
             if let j = merged.firstIndex(where: { other in
                 let dc = SIMD2(centre.x - other.centre.x, centre.y - other.centre.y)
-                return (dc * dc).sum().squareRoot() < 0.15 && abs(centre.z - other.centre.z) < 0.45
+                return ((dc * dc).sum().squareRoot() < 0.15 && abs(centre.z - other.centre.z) < 0.45)
+                    || sheen(centre, other.centre)
             }) {
                 let total = merged[j].count + count
                 merged[j].centre = (merged[j].centre * Float(merged[j].count) + centre * Float(count)) / Float(total)
@@ -639,12 +655,14 @@ extension RenderEngine {
             // A fine pattern or texture (pinstripes, small checks, tweed, knit):
             // edges almost everywhere. Treat it like weave: measure at a scale
             // above the pattern, where it averages to one even colour.
-            let coarse = max(6 * scale, 2)
+            // Broad folds (a large fold size: coats, fur) leave room to measure
+            // coarser still, above long fur or pile clumps.
+            let coarse = max(6 * scale, 2, broadRadius / 7)
             // Local contrast of the pattern, relative to its brightness.
             texture = blur(ImageArithmetic.relativeDifference(luma, blur(luma, radius: coarse), floor: 0.0005),
                            radius: coarse)
             fineRadius = coarse
-            detectRadius = max(8 * scale, 3)
+            detectRadius = max(8 * scale, 3, coarse * 4 / 3)
             denoised = blur(image, radius: coarse)
             softLuma = blur(luma, radius: coarse)
             // Prints still stand out at this scale, as a step in brightness
@@ -661,13 +679,6 @@ extension RenderEngine {
         }
         let centres = found.centres
         if debug != nil {
-            let c6 = blur(luma, radius: max(6 * scale, 2)), c12 = blur(luma, radius: max(12 * scale, 3))
-            let core = morphology(mask, "CIMorphologyMinimum", radius: max(14 * scale, 2))
-            let d = ImageArithmetic.relativeDifference(c6, c12, floor: 0.0005)
-            print(String(format: "[fabric-debug] residual >0.06 %.3f >0.1 %.3f >0.15 %.3f",
-                         maskedMean(thresholded(d, at: 0.06, softness: 0.001), mask: core),
-                         maskedMean(thresholded(d, at: 0.1, softness: 0.001), mask: core),
-                         maskedMean(thresholded(d, at: 0.15, softness: 0.001), mask: core)))
             print(String(format: "[fabric-debug] edge share %.2f, shadow share %.2f, fine pattern %@, colours %d, fabrics %d: %@",
                          found.edgeShare, shadowShare, finePattern ? "yes" : "no", centres.count, found.fabricCount,
                          centres.map { String(format: "(%.2f %.2f %.2f)", $0.x, $0.y, $0.z) }.joined(separator: " ")))
