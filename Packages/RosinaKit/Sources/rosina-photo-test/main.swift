@@ -21,6 +21,11 @@ if let index = arguments.firstIndex(of: "--out"), index + 1 < arguments.count {
     output = URL(fileURLWithPath: (arguments[index + 1] as NSString).expandingTildeInPath)
     arguments.removeSubrange(index...index + 1)
 }
+var only: String?
+if let index = arguments.firstIndex(of: "--only"), index + 1 < arguments.count {
+    only = arguments[index + 1]
+    arguments.removeSubrange(index...index + 1)
+}
 guard !arguments.isEmpty else { print("Usage: rosina-photo-test PHOTO [PHOTO ...] [--out FOLDER]"); exit(1) }
 
 let rawExtensions: Set<String> = ["cr3", "cr2", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef",
@@ -100,7 +105,7 @@ for preset in BuiltInPresets.all {
 /// Mean colour and luminance spread of a small copy, and its difference from another.
 struct Stats { var pixels: [Float]; var mean: Double; var clippedBlack: Double; var clippedWhite: Double }
 func stats(_ image: CGImage) -> Stats {
-    let side = 192
+    let side = 768
     var bytes = [UInt8](repeating: 0, count: side * side * 4)
     bytes.withUnsafeMutableBytes { buffer in
         let ctx = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
@@ -124,6 +129,15 @@ func change(_ a: Stats, _ b: Stats) -> Double {
     var total = 0.0
     for i in 0..<a.pixels.count { total += Double(abs(a.pixels[i] - b.pixels[i])) }
     return total / Double(a.pixels.count) / 255
+}
+/// Share of pixels whose colour moved by more than 3 levels.
+func touched(_ a: Stats, _ b: Stats) -> Double {
+    guard a.pixels.count == b.pixels.count else { return -1 }
+    var count = 0
+    for i in stride(from: 0, to: a.pixels.count, by: 3) {
+        if abs(a.pixels[i] - b.pixels[i]) > 3 || abs(a.pixels[i + 1] - b.pixels[i + 1]) > 3 || abs(a.pixels[i + 2] - b.pixels[i + 2]) > 3 { count += 1 }
+    }
+    return Double(count) / Double(a.pixels.count / 3)
 }
 
 func save(_ image: CGImage, _ url: URL) {
@@ -172,6 +186,7 @@ for path in arguments {
     html += "<figure><img src='\(name)/00-before.jpg'><figcaption>Before</figcaption></figure>"
     let base = stats(before)
     for (index, feature) in features.enumerated() {
+        if let only, feature.group != only { continue }
         var settings = EditSettings()
         feature.apply(&settings)
         let started = Date()
@@ -184,14 +199,15 @@ for path in arguments {
         let delta = feature.name == "Crop and rotate" || feature.name == "Straighten 5°" || feature.name == "Lens distortion +30"
             ? -1 : change(base, s)
         var notes: [String] = []
-        if delta >= 0 && delta < 0.0005 { notes.append("no visible change") }
+        let area = delta < 0 ? -1 : touched(base, s)
+        if area >= 0 && area < 0.0002 { notes.append("no visible change") }
         if s.clippedBlack > base.clippedBlack + 0.2 { notes.append("lost to black") }
         if s.clippedWhite > base.clippedWhite + 0.2 && feature.name != "Background white" { notes.append("blown to white") }
         if seconds > 15 { notes.append("slow") }
         let file = String(format: "%02d-%@.jpg", index + 1, slug(feature.group + " " + feature.name))
         save(after, folder.appendingPathComponent(file))
         let line = String(format: "  %@ %@ / %@: %.1f s, change %@%@", notes.isEmpty ? "✓" : "!", feature.group, feature.name, seconds,
-                          delta < 0 ? "n/a" : String(format: "%.4f", delta), notes.isEmpty ? "" : " — " + notes.joined(separator: ", "))
+                          delta < 0 ? "n/a" : String(format: "%.4f, pixels touched %.3f%%", delta, area * 100), notes.isEmpty ? "" : " — " + notes.joined(separator: ", "))
         print(line)
         if !notes.isEmpty { problems.append("\(name): \(feature.name): \(notes.joined(separator: ", "))") }
         html += "<figure><img src='\(name)/\(file)'><figcaption\(notes.isEmpty ? "" : " class=warn")>\(feature.group) / \(feature.name)\(notes.isEmpty ? "" : " — " + notes.joined(separator: ", "))</figcaption></figure>"
