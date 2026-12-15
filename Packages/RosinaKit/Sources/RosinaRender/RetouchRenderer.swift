@@ -358,7 +358,7 @@ extension RenderEngine {
         let long = multiplied(far, thresholded(boxBlur(far, radius: 3 * reach), at: 0.15, softness: 0.05))
         let kept = thresholded(morphology(long, "CIMorphologyMaximum", radius: 7 * reach), at: 0.5, softness: 0.05)
         // The mat itself and its fringe hide the backdrop close by: look a little further.
-        let backdropBeyond = thresholded(boxBlur(certain, radius: 8 * reach), at: 0.1, softness: 0.05)
+        let backdropBeyond = thresholded(boxBlur(certain, radius: 10 * reach), at: 0.04, softness: 0.02)
         let mat = multiplied(multiplied(multiplied(multiplied(multiplied(opened, band), outside), inverted(kept)),
                                         backdropBeyond), region)
         let solid = thresholded(multiplied(opened, inverted(thresholded(mat, at: 0.5, softness: 0.2))), at: 0.5, softness: 0.05)
