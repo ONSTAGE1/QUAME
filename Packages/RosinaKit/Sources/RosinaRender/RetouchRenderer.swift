@@ -816,7 +816,10 @@ extension RenderEngine {
         // Spread the crease field over the few pixels with no estimate of their
         // own (edges between colours, seams, thin print), but not into large
         // prints: where little fabric is near, the gain fades to none.
-        let reach = max(4 * scale, 1)
+        // On a fine pattern or texture prints are left out with a wide margin
+        // (as wide as the averages); the crease field is spread that far, so
+        // the cloth in the margin is straightened as well.
+        let reach = finePattern ? detectRadius + fineRadius : max(4 * scale, 1)
         let coverage = blur(weightSum, radius: reach)
         let filled = ImageArithmetic.ratio(blur(gainSum, radius: reach), coverage).cropped(to: extent)
         let direct = ImageArithmetic.ratio(gainSum, weightSum).cropped(to: extent)
