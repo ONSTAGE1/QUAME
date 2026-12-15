@@ -342,11 +342,20 @@ extension RenderEngine {
         let dense = thresholded(boxBlur(foreground, radius: max(2 * scale, 1)), at: 0.75, softness: 0.1)
         let shape = thresholded(maximum(dense, thresholded(person, at: 0.9, softness: 0.05)), at: 0.5, softness: 0.01)
         let body = morphology(morphology(shape, "CIMorphologyMinimum", radius: reach), "CIMorphologyMaximum", radius: reach)
-        let solid = thresholded(body, at: 0.5, softness: 0.05)
+        let opened = thresholded(body, at: 0.5, softness: 0.05)
         // Frizz: not backdrop, outside the body, beside clear backdrop, in the search area.
         let nearBackdrop = thresholded(boxBlur(certain, radius: 4 * reach), at: 0.12, softness: 0.08)
         // Never inside the matte: where Vision is sure it is a person, nothing is frizz.
         let outside = inverted(thresholded(person, at: 0.5, softness: 0.1))
+        // A mat of short frizz along the hairline is dense enough to pass for the body,
+        // but it is porous: backdrop shows through it everywhere. Hair, braids and a
+        // clean hair edge are solid. Only the outer band of the body is looked at.
+        let gaps = thresholded(boxBlur(inverted(foreground), radius: max(1.5 * scale, 1)), at: 0.08, softness: 0.04)
+        let porous = thresholded(boxBlur(gaps, radius: reach), at: 0.35, softness: 0.1)
+        let core = thresholded(morphology(opened, "CIMorphologyMinimum", radius: 2 * reach), at: 0.5, softness: 0.05)
+        let mat = multiplied(multiplied(multiplied(multiplied(multiplied(opened, inverted(core)), porous), outside),
+                                        nearBackdrop), region)
+        let solid = thresholded(multiplied(opened, inverted(thresholded(mat, at: 0.5, softness: 0.2))), at: 0.5, softness: 0.05)
         // Frizz is seen against the backdrop: some backdrop shows around it.
         // Curls lying over a white shirt are surrounded by shirt, and are kept.
         let openAround = thresholded(boxBlur(inverted(foreground), radius: 2 * reach), at: 0.1, softness: 0.05)
