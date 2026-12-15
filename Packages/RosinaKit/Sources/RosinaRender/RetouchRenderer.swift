@@ -315,7 +315,9 @@ extension RenderEngine {
         let solid = thresholded(body, at: 0.5, softness: 0.05)
         // Frizz: not backdrop, outside the body, beside clear backdrop, in the search area.
         let nearBackdrop = thresholded(boxBlur(certain, radius: 4 * reach), at: 0.12, softness: 0.08)
-        var frizz = multiplied(multiplied(multiplied(foreground, inverted(solid)), region), nearBackdrop)
+        // Never inside the matte: where Vision is sure it is a person, nothing is frizz.
+        let outside = inverted(thresholded(person, at: 0.5, softness: 0.1))
+        var frizz = multiplied(multiplied(multiplied(multiplied(foreground, inverted(solid)), region), nearBackdrop), outside)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
             print(String(format: "[frizz-debug] noise %.4f threshold %.4f foreground %.5f outside body %.5f frizz %.5f",
                          noise, threshold, maskedMean(multiplied(foreground, region), mask: all),
@@ -324,7 +326,7 @@ extension RenderEngine {
         }
         guard maskedMean(frizz, mask: all) > 1e-6 else { return (image, empty) }
         // Faint tips too: grow into any weaker difference from the backdrop next to found frizz.
-        let faint = multiplied(thresholded(away, at: 0.4 * threshold, softness: 0.2 * threshold), inverted(solid))
+        let faint = multiplied(multiplied(thresholded(away, at: 0.4 * threshold, softness: 0.2 * threshold), inverted(solid)), outside)
         frizz = thresholded(frizz, at: 0.3, softness: 0.2)
         for _ in 0..<3 {
             frizz = maximum(frizz, multiplied(morphology(frizz, "CIMorphologyMaximum", radius: max(2 * scale, 1)), faint))
@@ -1257,7 +1259,9 @@ extension RenderEngine {
                 let centre = CGPoint(x: (box.x + box.width / 2) * w, y: (1 - box.y - box.height * 0.35) * h)
                 let area = CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side)
                 if let close = subjectMasks.detailedPeopleMask(for: input, in: area, context: context, cacheKey: cacheKey) {
-                    detailed = close.composited(over: detailed).cropped(to: extent)
+                    // Added to the whole matte, never replacing it: a close crop can miss
+                    // a white shirt that the whole-photo matte found.
+                    detailed = maximum(close.cropped(to: extent), detailed).cropped(to: extent)
                 }
             }
             // Search only outside the silhouette, around the head. The body of
