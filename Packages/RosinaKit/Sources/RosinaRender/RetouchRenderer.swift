@@ -301,14 +301,10 @@ extension RenderEngine {
         let clear = thresholded(inverted(dilated(thresholded(person, at: 0.05, softness: 0.05), radius: 3 * reach)),
                                 at: 0.5, softness: 0.01)
         let all = CIImage(color: .white).cropped(to: extent)
-        // The matte can miss a white shirt; so backdrop must also look like the
-        // backdrop at the frame's edge, and be smooth (no folds, no lace).
+        // The matte can miss a white shirt; so backdrop must also be the backdrop's
+        // usual tone, and smooth (no folds, no lace).
         let tone = lumaImage(display).cropped(to: extent)
-        let band = 0.08 * Double(min(extent.width, extent.height))
-        let middle = CIImage(color: .white).cropped(to: extent.insetBy(dx: band, dy: band))
-            .composited(over: CIImage(color: .black).cropped(to: extent)).cropped(to: extent)
-        let edge = multiplied(inverted(middle), clear)
-        let reference = maskedMean(tone, mask: edge)
+        let reference = maskedMean(tone, mask: clear)
         let similar = inverted(thresholded(absoluteDifference(tone, CIImage(color: CIColor(red: reference, green: reference,
                                blue: reference)).cropped(to: extent)), at: 0.12, softness: 0.03))
         let texture = boxBlur(absoluteDifference(tone, blur(tone, radius: reach)), radius: reach)
