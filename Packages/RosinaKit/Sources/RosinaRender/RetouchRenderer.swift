@@ -112,6 +112,9 @@ extension RenderEngine {
     func healed(_ image: CIImage, target: CIImage, forbidden: CIImage? = nil, scale: Double) -> CIImage {
         let extent = image.extent
         guard let shape = holeShape(target, extent: extent) else { return image }
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            print(String(format: "[heal-debug] hole %.0f×%.0f half-width %.1f px", shape.bounds.width, shape.bounds.height, shape.halfWidth))
+        }
         // Copy from at least one hole width away, so the source is clear of it.
         let base = max(2 * shape.halfWidth, 6 * scale, 4)
         let distances = [1.3 * base, 2.2 * base]
