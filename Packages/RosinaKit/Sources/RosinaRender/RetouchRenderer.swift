@@ -300,9 +300,26 @@ extension RenderEngine {
         // front of a shirt the matte missed) is opened away.
         let clear = thresholded(inverted(dilated(thresholded(person, at: 0.05, softness: 0.05), radius: 3 * reach)),
                                 at: 0.5, softness: 0.01)
-        let certain = thresholded(morphology(morphology(clear, "CIMorphologyMinimum", radius: 5 * reach),
-                                             "CIMorphologyMaximum", radius: 5 * reach), at: 0.5, softness: 0.01)
         let all = CIImage(color: .white).cropped(to: extent)
+        // The matte can miss a white shirt; so backdrop must also look like the
+        // backdrop at the frame's edge, and be smooth (no folds, no lace).
+        let tone = lumaImage(display).cropped(to: extent)
+        let band = 0.08 * Double(min(extent.width, extent.height))
+        let middle = CIImage(color: .white).cropped(to: extent.insetBy(dx: band, dy: band))
+            .composited(over: CIImage(color: .black).cropped(to: extent)).cropped(to: extent)
+        let edge = multiplied(inverted(middle), clear)
+        let reference = maskedMean(tone, mask: edge)
+        let similar = inverted(thresholded(absoluteDifference(tone, CIImage(color: CIColor(red: reference, green: reference,
+                               blue: reference)).cropped(to: extent)), at: 0.12, softness: 0.03))
+        let texture = boxBlur(absoluteDifference(tone, blur(tone, radius: reach)), radius: reach)
+        let smooth = inverted(thresholded(texture, at: 0.02, softness: 0.008))
+        let candidate = thresholded(multiplied(multiplied(clear, similar), smooth), at: 0.5, softness: 0.01)
+        let certain = thresholded(morphology(morphology(candidate, "CIMorphologyMinimum", radius: 5 * reach),
+                                             "CIMorphologyMaximum", radius: 5 * reach), at: 0.5, softness: 0.01)
+        if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            print(String(format: "[frizz-debug] scale %.2f reach %.1f backdrop tone %.3f clear %.3f certain %.3f", scale, reach,
+                         reference, maskedMean(clear, mask: all), maskedMean(certain, mask: all)))
+        }
         guard maskedMean(multiplied(certain, region), mask: all) > 1e-4 else { return (image, empty) }
         // The backdrop continued smoothly under the hair.
         let plate = fillImage(display, mask: inverted(certain), scale: scale, radii: [200, 60, 20, 6])
@@ -318,7 +335,7 @@ extension RenderEngine {
         let body = morphology(morphology(shape, "CIMorphologyMinimum", radius: reach), "CIMorphologyMaximum", radius: reach)
         let solid = thresholded(body, at: 0.5, softness: 0.05)
         // Frizz: not backdrop, outside the body, beside clear backdrop, in the search area.
-        let nearBackdrop = thresholded(boxBlur(certain, radius: 4 * reach), at: 0.12, softness: 0.08)
+        let nearBackdrop = thresholded(boxBlur(certain, radius: 3 * reach), at: 0.1, softness: 0.05)
         // Never inside the matte: where Vision is sure it is a person, nothing is frizz.
         let outside = inverted(thresholded(person, at: 0.5, softness: 0.1))
         // Frizz is seen against the backdrop: some backdrop shows around it.
