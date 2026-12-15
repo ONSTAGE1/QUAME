@@ -307,14 +307,18 @@ extension RenderEngine {
         let reference = maskedMean(tone, mask: clear)
         let similar = inverted(thresholded(absoluteDifference(tone, CIImage(color: CIColor(red: reference, green: reference,
                                blue: reference)).cropped(to: extent)), at: 0.12, softness: 0.03))
-        let texture = boxBlur(absoluteDifference(tone, blur(tone, radius: reach)), radius: reach)
-        let smooth = inverted(thresholded(texture, at: 0.02, softness: 0.008))
+        // Folds and lace, not grain: compare two blurs, both coarser than the grain.
+        let texture = boxBlur(absoluteDifference(blur(tone, radius: max(1.5 * scale, 1)), blur(tone, radius: 2 * reach)),
+                              radius: reach)
+        let smooth = inverted(thresholded(texture, at: 0.03, softness: 0.01))
         let candidate = thresholded(multiplied(multiplied(clear, similar), smooth), at: 0.5, softness: 0.01)
         let certain = thresholded(morphology(morphology(candidate, "CIMorphologyMinimum", radius: 5 * reach),
                                              "CIMorphologyMaximum", radius: 5 * reach), at: 0.5, softness: 0.01)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
-            print(String(format: "[frizz-debug] scale %.2f reach %.1f backdrop tone %.3f clear %.3f certain %.3f", scale, reach,
-                         reference, maskedMean(clear, mask: all), maskedMean(certain, mask: all)))
+            print(String(format: "[frizz-debug] scale %.2f reach %.1f person %.3f backdrop tone %.3f clear %.3f similar %.3f smooth %.3f candidate %.3f certain %.3f",
+                         scale, reach, maskedMean(person, mask: all), reference, maskedMean(clear, mask: all),
+                         maskedMean(multiplied(clear, similar), mask: all), maskedMean(multiplied(clear, smooth), mask: all),
+                         maskedMean(candidate, mask: all), maskedMean(certain, mask: all)))
         }
         guard maskedMean(multiplied(certain, region), mask: all) > 1e-4 else { return (image, empty) }
         // The backdrop continued smoothly under the hair.
