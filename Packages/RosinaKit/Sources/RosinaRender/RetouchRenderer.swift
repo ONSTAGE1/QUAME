@@ -249,7 +249,7 @@ extension RenderEngine {
     /// of the garment that is edges (`edges` above 0.5), which tells a fine
     /// pattern from plain or broadly patterned cloth.
     private func fabricColours(_ image: CIImage, luma: CIImage, mask: CIImage, edges: CIImage, fabricShare: Float = 0.04)
-        -> (centres: [SIMD3<Float>], fabricCount: Int, edgeShare: Double) {
+        -> (centres: [SIMD3<Float>], fabricCount: Int, edgeShare: Double, sheenOf: [Int: Int]) {
         let extent = image.extent
         let reduce = min(1, 384 / max(extent.width, extent.height))
         func read(_ i: CIImage) -> [Float]? {
@@ -265,7 +265,7 @@ extension RenderEngine {
             return pixels
         }
         guard let colour = read(ImageArithmetic.opaqueAverage(image)),
-              let other = read(ImageArithmetic.pack(luma, mask, edges)), colour.count == other.count else { return ([], 0, 0) }
+              let other = read(ImageArithmetic.pack(luma, mask, edges)), colour.count == other.count else { return ([], 0, 0, [:]) }
         var points: [SIMD3<Float>] = []
         var garment = 0, edged = 0
         for i in stride(from: 0, to: other.count, by: 4) where other[i + 1] > 0.5 {
@@ -274,11 +274,30 @@ extension RenderEngine {
             points.append(ImageArithmetic.fabricFeature(SIMD3(colour[i], colour[i + 1], colour[i + 2]), luma: other[i]))
         }
         let share = Double(edged) / Double(max(garment, 1))
-        guard points.count >= 64 else { return ([], 0, share) }
+        guard points.count >= 64 else { return ([], 0, share, [:]) }
         let clusters = Self.clusterFabrics(points)
         let centres = clusters.prefix(6).map(\.centre)
         let fabrics = clusters.prefix(6).filter { $0.share >= fabricShare }.count
-        return (centres, fabrics, share)
+        var sheenOf: [Int: Int] = [:]
+        for j in fabrics..<centres.count {
+            if let i = (0..<fabrics).first(where: { Self.isSheen(centres[j], of: centres[$0]) }) { sheenOf[j] = i }
+        }
+        return (centres, fabrics, share, sheenOf)
+    }
+
+    /// Velvet and other pile turn a little paler where a fold turns it to the
+    /// light, and dark dyes turn greyer in deep shadow: the same cloth, moved
+    /// straight toward grey (by at most a third of the way) at about the same
+    /// brightness. A minor colour like that is part of the fabric, not a print.
+    static func isSheen(_ colour: SIMD3<Float>, of fabric: SIMD3<Float>) -> Bool {
+        guard abs(colour.z - fabric.z) < 0.15 else { return false }
+        let towardGrey = SIMD2(1 - fabric.x, 1 - fabric.y)
+        let reach = (towardGrey * towardGrey).sum().squareRoot()
+        guard reach > 0.3 else { return false }
+        let unit = towardGrey / reach
+        let d = SIMD2(colour.x - fabric.x, colour.y - fabric.y)
+        let along = (d * unit).sum(), across = abs(d.x * unit.y - d.y * unit.x)
+        return along > 0 && along < reach / 3 && across < 0.06 + 0.15 * along
     }
 
     /// k-means (k = 8, farthest-point start), then merging of near centres and
@@ -306,27 +325,11 @@ extension RenderEngine {
         }
         // Merge centres that differ only as folds and light make a single
         // fabric differ: similar colour, and brightness within about 8×.
-        // Velvet and other pile also turn a little paler where a fold catches
-        // the light (the pile's own sheen): a centre a little lighter (up to
-        // about 1.75×) and moved straight toward grey, by at most a third of
-        // the way, is that sheen, not a print.
-        func sheen(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Bool {
-            let (base, pale) = a.z <= b.z ? (a, b) : (b, a)
-            guard pale.z - base.z < 0.12 else { return false }
-            let towardGrey = SIMD2(1 - base.x, 1 - base.y)
-            let reach = (towardGrey * towardGrey).sum().squareRoot()
-            guard reach > 0.3 else { return false }
-            let unit = towardGrey / reach
-            let d = SIMD2(pale.x - base.x, pale.y - base.y)
-            let along = (d * unit).sum(), across = abs(d.x * unit.y - d.y * unit.x)
-            return along > 0 && along < reach / 3 && across < 0.06 + 0.15 * along
-        }
         var merged: [(centre: SIMD3<Float>, count: Int)] = []
         for (centre, count) in zip(centres, counts) where count > 0 {
             if let j = merged.firstIndex(where: { other in
                 let dc = SIMD2(centre.x - other.centre.x, centre.y - other.centre.y)
-                return ((dc * dc).sum().squareRoot() < 0.15 && abs(centre.z - other.centre.z) < 0.45)
-                    || sheen(centre, other.centre)
+                return (dc * dc).sum().squareRoot() < 0.15 && abs(centre.z - other.centre.z) < 0.45
             }) {
                 let total = merged[j].count + count
                 merged[j].centre = (merged[j].centre * Float(merged[j].count) + centre * Float(count)) / Float(total)
@@ -657,7 +660,7 @@ extension RenderEngine {
             // above the pattern, where it averages to one even colour.
             // Broad folds (a large fold size: coats, fur) leave room to measure
             // coarser still, above long fur or pile clumps.
-            let coarse = max(6 * scale, 2, broadRadius / 7)
+            let coarse = max(6 * scale, 2, 0.4 * broadRadius - 12 * scale)
             // Local contrast of the pattern, relative to its brightness.
             texture = blur(ImageArithmetic.relativeDifference(luma, blur(luma, radius: coarse), floor: 0.0005),
                            radius: coarse)
@@ -679,15 +682,23 @@ extension RenderEngine {
         }
         let centres = found.centres
         if debug != nil {
-            print(String(format: "[fabric-debug] edge share %.2f, shadow share %.2f, fine pattern %@, colours %d, fabrics %d: %@",
-                         found.edgeShare, shadowShare, finePattern ? "yes" : "no", centres.count, found.fabricCount,
+            print(String(format: "[fabric-debug] edge share %.2f, shadow share %.2f, fine pattern %@, colours %d, fabrics %d, sheen %d: %@",
+                         found.edgeShare, shadowShare, finePattern ? "yes" : "no", centres.count, found.fabricCount, found.sheenOf.count,
                          centres.map { String(format: "(%.2f %.2f %.2f)", $0.x, $0.y, $0.z) }.joined(separator: " ")))
             debug?("edges", edges)
         }
         // Prints keep centres of their own, so they are never the nearest
         // match for cloth; only the fabrics (the first ones) are estimated.
-        var members = (0..<found.fabricCount).compactMap {
-            ImageArithmetic.fabricMembership(denoised, luma: softLuma, centres: centres, index: $0)?.cropped(to: extent)
+        // A fabric's sheen (velvet catching the light) counts as that fabric.
+        var members = (0..<found.fabricCount).compactMap { index -> CIImage? in
+            guard var member = ImageArithmetic.fabricMembership(denoised, luma: softLuma, centres: centres, index: index)?
+                .cropped(to: extent) else { return nil }
+            for (j, i) in found.sheenOf where i == index {
+                if let sheen = ImageArithmetic.fabricMembership(denoised, luma: softLuma, centres: centres, index: j) {
+                    member = added(member, sheen.cropped(to: extent))
+                }
+            }
+            return member
         }
         if members.isEmpty { members = [CIImage(color: .white).cropped(to: extent)] }
 
