@@ -330,7 +330,7 @@ extension RenderEngine {
         }
         guard maskedMean(frizz, mask: all) > 1e-6 else { return (image, empty) }
         // Faint tips too: grow into any weaker difference from the backdrop next to found frizz.
-        let faint = multiplied(multiplied(multiplied(thresholded(away, at: 0.4 * threshold, softness: 0.2 * threshold), inverted(solid)), outside), openAround)
+        let faint = multiplied(multiplied(thresholded(away, at: 0.4 * threshold, softness: 0.2 * threshold), inverted(solid)), outside)
         frizz = thresholded(frizz, at: 0.3, softness: 0.2)
         for _ in 0..<3 {
             frizz = maximum(frizz, multiplied(morphology(frizz, "CIMorphologyMaximum", radius: max(2 * scale, 1)), faint))
