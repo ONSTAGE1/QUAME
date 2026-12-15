@@ -314,8 +314,13 @@ extension RenderEngine {
         // A local vote, so frizz lying on the backdrop doesn't disqualify it.
         let looksLikeBackdrop = thresholded(boxBlur(multiplied(similar, smooth), radius: 6 * reach), at: 0.6, softness: 0.1)
         let candidate = thresholded(multiplied(clear, looksLikeBackdrop), at: 0.5, softness: 0.01)
-        let certain = thresholded(morphology(morphology(candidate, "CIMorphologyMinimum", radius: 5 * reach),
-                                             "CIMorphologyMaximum", radius: 5 * reach), at: 0.5, softness: 0.01)
+        // Seeds of open backdrop, grown back through clear area up to the hair: the vote
+        // fails right beside the hair, but backdrop joined to open backdrop is backdrop.
+        var certain = thresholded(morphology(candidate, "CIMorphologyMinimum", radius: 5 * reach), at: 0.5, softness: 0.01)
+        for _ in 0..<8 {
+            certain = multiplied(morphology(certain, "CIMorphologyMaximum", radius: 2 * reach), clear)
+        }
+        certain = thresholded(certain, at: 0.5, softness: 0.01)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
             print(String(format: "[frizz-debug] scale %.2f reach %.1f person %.3f backdrop tone %.3f clear %.3f similar %.3f smooth %.3f candidate %.3f certain %.3f",
                          scale, reach, maskedMean(person, mask: all), reference, maskedMean(clear, mask: all),
