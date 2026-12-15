@@ -298,15 +298,15 @@ extension RenderEngine {
         // Backdrop for certain: well away from the matte.
         // Only open backdrop counts: a pocket between people (where curls may hang in
         // front of a shirt the matte missed) is opened away.
-        let clear = thresholded(inverted(dilated(thresholded(person, at: 0.05, softness: 0.05), radius: 3 * reach)),
+        let clear = thresholded(inverted(dilated(thresholded(person, at: 0.35, softness: 0.1), radius: 3 * reach)),
                                 at: 0.5, softness: 0.01)
         let all = CIImage(color: .white).cropped(to: extent)
         // The matte can miss a white shirt; so backdrop must also be the backdrop's
         // usual tone, and smooth (no folds, no lace).
         let tone = lumaImage(display).cropped(to: extent)
         let reference = maskedMean(tone, mask: clear)
-        let similar = inverted(thresholded(absoluteDifference(tone, CIImage(color: CIColor(red: reference, green: reference,
-                               blue: reference)).cropped(to: extent)), at: 0.12, softness: 0.03))
+        let similar = multiplied(thresholded(tone, at: reference - 0.12, softness: 0.03),
+                                 inverted(thresholded(tone, at: reference + 0.12, softness: 0.03)))
         // Folds and lace, not grain: compare two blurs, both coarser than the grain.
         let texture = boxBlur(absoluteDifference(blur(tone, radius: max(1.5 * scale, 1)), blur(tone, radius: 2 * reach)),
                               radius: reach)
