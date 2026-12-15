@@ -254,9 +254,9 @@ extension RenderEngine {
         }
         let threshold = max(0.02, (8 - 4 * sensitivity) * grain)
         let spots = thresholded(depth, at: threshold, softness: threshold * 0.3)
-        // Isolated: little other dark detail nearby, even faint.
-        let detail = thresholded(depth, at: max(0.5 * threshold, 3 * grain), softness: 0.1 * threshold)
-        let sparse = inverted(thresholded(boxBlur(detail, radius: 8 * radius), at: 0.03, softness: 0.02))
+        // Isolated: few other dark details nearby (lace, braids, weave and text are dense).
+        let detail = thresholded(depth, at: 0.7 * threshold, softness: 0.1 * threshold)
+        let sparse = inverted(thresholded(boxBlur(detail, radius: 8 * radius), at: 0.04, softness: 0.02))
         // On a smooth surface.
         let surface = boxBlur(absoluteDifference(closed, blur(closed, radius: 4 * radius)), radius: 4 * radius)
         let smooth = inverted(thresholded(surface, at: max(0.012, 4 * grain), softness: 0.008))
