@@ -538,6 +538,12 @@ extension RenderEngine {
         var mask = multiplied(candidates, thresholded(support ?? empty, at: 0.55, softness: 0.1))
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
             let strong = thresholded(strength, at: threshold, softness: threshold * 0.15)
+            let all = CIImage(color: .white).cropped(to: extent)
+            let base = multiplied(multiplied(strong, region), smooth)
+            print(String(format: "[flyaway-debug] steps: strong∩region∩smooth %.5f, ×around %.5f, ×core %.5f",
+                         maskedMean(base, mask: all),
+                         around.map { maskedMean(multiplied(base, $0), mask: all) } ?? -1,
+                         core.map { maskedMean(multiplied(base, $0), mask: all) } ?? -1))
             print(String(format: "[flyaway-debug] sigma %.4f grainLine %.4f texture %.5f threshold %.4f | region %.4f weight %.4f strong∩region %.5f smooth %.4f candidates %.5f lines %.5f",
                          stats.sigma, stats.grainLine, stats.texture, threshold,
                          maskedMean(region, mask: CIImage(color: .white).cropped(to: extent)),
