@@ -160,6 +160,27 @@ enum ImageArithmetic {
         chooseKernel?.apply(extent: a.extent, arguments: [a, ca, b, cb]) ?? a
     }
 
+    private static let pileSheenKernel = CIColorKernel(source: """
+        kernel vec4 rosinaPileSheen(__sample f, __sample b) {
+            float bb = dot(b.rgb, b.rgb), sb = b.r + b.g + b.b;
+            float bf = dot(b.rgb, f.rgb), sf = f.r + f.g + f.b;
+            float det = 3.0 * bb - sb * sb;
+            float spread = det / max(3.0 * bb, 1e-8);
+            float w = det > 1e-10 ? (bb * sf - sb * bf) / det : 0.0;
+            float trust = smoothstep(0.15, 0.35, spread);
+            float white = max(w, 0.0) * trust;
+            return vec4(white, white, white, 1.0);
+        }
+        """)
+
+    /// The white light a pile fabric's sheen adds (velvet catching the light
+    /// on a fold), linear, as grey: the least-squares split of the local
+    /// colour `fine` into the smooth cloth `broad` times a shade plus white.
+    /// None where the cloth is too near grey to tell white from shade.
+    static func pileSheen(fine: CIImage, broad: CIImage) -> CIImage {
+        pileSheenKernel?.apply(extent: fine.extent, arguments: [fine, broad]) ?? CIImage(color: .black).cropped(to: fine.extent)
+    }
+
     private static let productKernel = CIColorKernel(source: """
         kernel vec4 rosinaProduct(__sample a, __sample b) {
             return vec4(a.rgb * b.r, 1.0);
