@@ -311,7 +311,9 @@ extension RenderEngine {
         let texture = boxBlur(absoluteDifference(blur(tone, radius: max(1.5 * scale, 1)), blur(tone, radius: 2 * reach)),
                               radius: reach)
         let smooth = inverted(thresholded(texture, at: 0.03, softness: 0.01))
-        let candidate = thresholded(multiplied(multiplied(clear, similar), smooth), at: 0.5, softness: 0.01)
+        // A local vote, so frizz lying on the backdrop doesn't disqualify it.
+        let looksLikeBackdrop = thresholded(boxBlur(multiplied(similar, smooth), radius: 6 * reach), at: 0.6, softness: 0.1)
+        let candidate = thresholded(multiplied(clear, looksLikeBackdrop), at: 0.5, softness: 0.01)
         let certain = thresholded(morphology(morphology(candidate, "CIMorphologyMinimum", radius: 5 * reach),
                                              "CIMorphologyMaximum", radius: 5 * reach), at: 0.5, softness: 0.01)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
