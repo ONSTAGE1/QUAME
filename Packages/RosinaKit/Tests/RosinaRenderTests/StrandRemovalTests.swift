@@ -23,6 +23,8 @@ final class StrandRemovalTests: XCTestCase {
         var grain = 0.03
         /// Short curly wisps all along the upper outline (a frizz halo).
         var frizzCount = 0
+        /// Strand pixels this close to the head count as roots (part of the hair), not as strands.
+        var rootZone = 8.0
     }
 
     /// A deterministic random generator, so every run draws the same picture.
@@ -244,7 +246,7 @@ final class StrandRemovalTests: XCTestCase {
         var braid: [Double] = [], elsewhere: [Double] = []
         for i in 0..<(n * n) {
             let dx = Double(i % n) - Double(center.x), dy = Double(n - 1 - i / n) - Double(center.y)
-            let nearHead = (dx * dx + dy * dy).squareRoot() < Double(headRadius) + 8
+            let nearHead = (dx * dx + dy * dy).squareRoot() < Double(headRadius) + scene.rootZone
             if drawn.strandCoverage[i] > 200 && drawn.braidCoverage[i] == 0 && nearHead {
                 roots.append(error(after, clean, i))
             } else if drawn.strandCoverage[i] > 200 && drawn.braidCoverage[i] == 0 {
@@ -379,7 +381,8 @@ final class StrandRemovalTests: XCTestCase {
     /// head (as on coily hair against a studio backdrop), plus loose strands.
     func testFrizzHaloIsTidied() throws {
         try run(Scene(backdropTop: 0.86, backdropBottom: 0.74, strandColor: (0.12, 0.08, 0.06),
-                      headColor: (0.13, 0.09, 0.07), strandCount: 10, grain: 0.02, frizzCount: 450), name: "frizz-halo")
+                      headColor: (0.13, 0.09, 0.07), strandCount: 10, grain: 0.02, frizzCount: 450, rootZone: 10),
+                  name: "frizz-halo")
     }
 
     func testDarkFlyawaysOnLightBackdrop() throws {

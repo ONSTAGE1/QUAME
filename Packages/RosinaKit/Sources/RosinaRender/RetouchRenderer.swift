@@ -290,7 +290,7 @@ extension RenderEngine {
         let extent = image.extent
         let empty = CIImage(color: CIColor.black).cropped(to: extent)
         let sensitivity = min(max(sensitivity, 0), 1)
-        let reach = max(4 * scale, 2)
+        let reach = max(6 * scale, 3)
         let display = image.applyingFilter("CILinearToSRGBToneCurve").cropped(to: extent)
         // Backdrop for certain: well away from the matte.
         let certain = thresholded(inverted(dilated(thresholded(person, at: 0.05, softness: 0.05), radius: 3 * reach)),
@@ -305,7 +305,9 @@ extension RenderEngine {
         let away = lumaImage(absoluteDifference(display, plate)).cropped(to: extent)
         let foreground = thresholded(away, at: threshold, softness: 0.5 * threshold)
         // The hair body: everything not backdrop, with thin protrusions opened away.
-        let shape = thresholded(maximum(foreground, thresholded(person, at: 0.5, softness: 0.05)), at: 0.5, softness: 0.01)
+        // A see-through mat of frizz (backdrop showing between the hairs) is not solid hair.
+        let dense = thresholded(boxBlur(foreground, radius: max(2 * scale, 1)), at: 0.75, softness: 0.1)
+        let shape = thresholded(maximum(dense, thresholded(person, at: 0.9, softness: 0.05)), at: 0.5, softness: 0.01)
         let body = morphology(morphology(shape, "CIMorphologyMinimum", radius: reach), "CIMorphologyMaximum", radius: reach)
         let solid = thresholded(body, at: 0.5, softness: 0.05)
         // Frizz: not backdrop, outside the body, beside clear backdrop, in the search area.
@@ -318,7 +320,13 @@ extension RenderEngine {
                          maskedMean(frizz, mask: all)))
         }
         guard maskedMean(frizz, mask: all) > 1e-6 else { return (image, empty) }
-        frizz = morphology(thresholded(frizz, at: 0.3, softness: 0.2), "CIMorphologyMaximum", radius: max(scale, 1))
+        // Faint tips too: grow into any weaker difference from the backdrop next to found frizz.
+        let faint = multiplied(thresholded(away, at: 0.4 * threshold, softness: 0.2 * threshold), inverted(solid))
+        frizz = thresholded(frizz, at: 0.3, softness: 0.2)
+        for _ in 0..<3 {
+            frizz = maximum(frizz, multiplied(morphology(frizz, "CIMorphologyMaximum", radius: max(2 * scale, 1)), faint))
+        }
+        frizz = morphology(frizz, "CIMorphologyMaximum", radius: max(1.5 * scale, 1))
         let soft = scaled(blur(frizz, radius: 0.7 * scale), by: 1.6, alpha: 1).applyingFilter("CIColorClamp").cropped(to: extent)
         return (healed(image, target: multiplied(soft, inverted(solid)), forbidden: solid, scale: scale), soft)
     }
