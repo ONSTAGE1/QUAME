@@ -64,6 +64,20 @@ final class FabricStraighteningTests: XCTestCase {
         return h
     }
 
+    /// Velvet pile catches the light where a fold turns away (both flanks of a
+    /// crease): a soft band in the fabric's own colour. 0 when not velvet.
+    func pileRim(_ fabric: Fabric, _ x: Int, _ y: Int) -> Double {
+        guard fabric.velvet != nil else { return 0 }
+        var h = 0.0
+        for c in creases + fabric.extraCreases {
+            let d = Double(x) * sin(c.angle) + Double(y) * cos(c.angle) - c.offset
+            let sigma = 0.55 * c.width, centre = 1.3 * c.width
+            let strength = 0.6 + 0.4 * abs(c.depth) / 0.35
+            h += strength * (exp(-(d - centre) * (d - centre) / (2 * sigma * sigma)) + exp(-(d + centre) * (d + centre) / (2 * sigma * sigma)))
+        }
+        return h
+    }
+
     func inside(_ r: CGRect, _ x: Int, _ y: Int, inset: CGFloat = 0) -> Bool {
         r.insetBy(dx: inset, dy: inset).contains(CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5))
     }
@@ -76,6 +90,7 @@ final class FabricStraighteningTests: XCTestCase {
         var pattern: ((Int, Int) -> (Double, Double, Double))? = nil   // woven or printed, overrides both
         var grain: Double = 0                        // leather grain, multiplies the cloth (not prints)
         var gloss: Gloss? = nil
+        var velvet: Velvet? = nil
         var extraCreases: [Crease] = []
         var checkCreases = true                      // false: assert only prints, outside, flat, weave, colour, brightness
     }
@@ -85,6 +100,11 @@ final class FabricStraighteningTests: XCTestCase {
         var specular: Double       // linear peak of a crease highlight (creased only)
         var valley = 0.35          // highlight sigma / crease width, dark creases (on the lit flank)
         var ridge = 0.40           // the same, raised folds (on the ridge)
+    }
+
+    struct Velvet {
+        var rim: Double            // the fold's pile sheen, as a gain on the cloth colour (linear)
+        var whiteRim: Double       // and as white light added (linear)
     }
 
     /// Deterministic per-pixel noise in −0.5...0.5, the same with or without creases.
@@ -118,6 +138,11 @@ final class FabricStraighteningTests: XCTestCase {
                     if let g = fabric.gloss {
                         let add = g.sheen * sheenAt(x, y) + (creased ? specular(fabric, x, y) : 0)
                         rgb = (toSRGB(toLinear(rgb.0) + add), toSRGB(toLinear(rgb.1) + add), toSRGB(toLinear(rgb.2) + add))
+                    }
+                    // Velvet: folds light up in the pile's own colour, over prints too (flocked).
+                    if let v = fabric.velvet, creased {
+                        let h = pileRim(fabric, x, y), g = 1 + v.rim * h, w = v.whiteRim * h
+                        rgb = (toSRGB(toLinear(rgb.0) * g + w), toSRGB(toLinear(rgb.1) * g + w), toSRGB(toLinear(rgb.2) * g + w))
                     }
                 }
                 let i = (y * n + x) * 4
@@ -278,6 +303,49 @@ final class FabricStraighteningTests: XCTestCase {
                 name: "fabric-black-leather-print-highlight")
     }
 
+    /// Velvet: deep pile colour, fine pile mottling, and folds that light up on
+    /// their flanks in the cloth's own colour as well as shading.
+    func testCreasesAreStraightenedOnBurgundyVelvet() throws {
+        try run(Fabric(colour: (0.34, 0.05, 0.10), printColour: (0.92, 0.85, 0.60), noise: 0.006,
+                       pattern: { x, y in
+                           let k = 1 + 0.10 * self.noise(x / 3, y / 3 + 3000) + 0.05 * self.noise(x, y + 4000)
+                           return (0.34 * k, 0.05 * k, 0.10 * k)
+                       }, velvet: Velvet(rim: 0.9, whiteRim: 0.004)), name: "fabric-burgundy-velvet")
+    }
+
+    func testCreasesAreStraightenedOnBlackVelvet() throws {
+        try run(Fabric(colour: (0.05, 0.05, 0.06), printColour: (0.92, 0.92, 0.90), noise: 0.010,
+                       pattern: { x, y in
+                           let k = 1 + 0.12 * self.noise(x / 3, y / 3 + 3000)
+                           return (0.05 * k, 0.05 * k, 0.06 * k)
+                       }, velvet: Velvet(rim: 1.4, whiteRim: 0.003)), name: "fabric-black-velvet")
+    }
+
+    /// Fur: long strands (2 px across, about 20 px along, leaning) with dark
+    /// gaps between clumps. A fold shades the fur like any cloth.
+    func furStrands(_ x: Int, _ y: Int) -> Double {
+        let lean = y / 4
+        let strand = self.noise((x + lean) / 2, (y + ((x + lean) / 2) * 7) / 20 + 5000)
+        let clump = self.noise((x + lean) / 6, y / 36 + 6000)
+        return max(0.25, 1 + 0.55 * strand + 0.35 * clump)
+    }
+
+    func testCreasesAreStraightenedOnBrownFur() throws {
+        try run(Fabric(colour: (0.42, 0.28, 0.16), printColour: (0.95, 0.93, 0.88), noise: 0.004,
+                       pattern: { x, y in
+                           let k = self.furStrands(x, y)
+                           return (0.42 * k, 0.28 * k, 0.16 * k)
+                       }), name: "fabric-brown-fur")
+    }
+
+    func testCreasesAreStraightenedOnWhiteFauxFur() throws {
+        try run(Fabric(colour: (0.80, 0.78, 0.74), printColour: (0.10, 0.10, 0.12), noise: 0.004,
+                       pattern: { x, y in
+                           let k = min(1.2, 0.35 + 0.65 * self.furStrands(x, y))
+                           return (0.80 * k, 0.78 * k, 0.74 * k)
+                       }), name: "fabric-white-fur")
+    }
+
     func run(_ fabric: Fabric, name: String) throws {
         let engine = RenderEngine()
         let creasedPixels = draw(fabric, creased: true), pressedPixels = draw(fabric, creased: false)
@@ -323,9 +391,10 @@ final class FabricStraighteningTests: XCTestCase {
                    !inside(text.insetBy(dx: -12, dy: -12), x, y),
                    fabric.second == nil || abs(x - Int(garment.midX)) > 8 {
                     let shade = abs(shading(x, y, fabric.extraCreases) - 1), shine = specular(fabric, x, y)
-                    if shade > 0.05 || shine > 0.004 {
+                    let rim = pileRim(fabric, x, y) * (fabric.velvet?.rim ?? 0)
+                    if shade > 0.05 || shine > 0.004 || rim > 0.05 {
                         creaseBefore.append(err(before, truth, i)); creaseAfter.append(err(after, truth, i))
-                    } else if shade < 0.01 && shine < 0.0005 {
+                    } else if shade < 0.01 && shine < 0.0005 && rim < 0.01 {
                         flatAfter.append(err(after, truth, i))
                     }
                     weaveAfter += abs(Double(after[i * 4 + 2]) - Double(after[(i + 1) * 4 + 2]))
