@@ -317,8 +317,10 @@ extension RenderEngine {
         // Seeds of open backdrop, grown back through clear area up to the hair: the vote
         // fails right beside the hair, but backdrop joined to open backdrop is backdrop.
         var certain = thresholded(morphology(candidate, "CIMorphologyMinimum", radius: 5 * reach), at: 0.5, softness: 0.01)
-        for _ in 0..<8 {
-            certain = multiplied(morphology(certain, "CIMorphologyMaximum", radius: 2 * reach), clear)
+        // Only through backdrop-toned pixels: never across a white shirt the matte missed.
+        let path = thresholded(multiplied(clear, similar), at: 0.5, softness: 0.01)
+        for _ in 0..<4 {
+            certain = multiplied(morphology(certain, "CIMorphologyMaximum", radius: 2 * reach), path)
         }
         certain = thresholded(certain, at: 0.5, softness: 0.01)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
