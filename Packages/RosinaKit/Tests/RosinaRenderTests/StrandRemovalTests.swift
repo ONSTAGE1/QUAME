@@ -293,15 +293,8 @@ final class StrandRemovalTests: XCTestCase {
         // The strands are gone: what is left matches the true background to
         // within the backdrop's own grain on nearly every pixel.
         XCTAssertGreaterThan(mean(strandBefore), 0.15, "test strands should be clearly visible")
-        if scene.frizzCount > 0 {
-            // A dense frizz halo: nearly all of it goes. What is left is short stubs
-            // where the frizz meets the hair, which the pass leaves rather than risk
-            // cutting into the hair body (it must never damage a real photograph).
-            XCTAssertLessThan(mean(strandAfter), 0.1 * mean(strandBefore), report)
-        } else {
-            XCTAssertLessThan(mean(strandAfter), 0.03, report)
-            XCTAssertLessThan(percentile(strandAfter, 0.95), 0.10, report)
-        }
+        XCTAssertLessThan(mean(strandAfter), 0.03, report)
+        XCTAssertLessThan(percentile(strandAfter, 0.95), 0.10, report)
         // Not smudged: the rebuilt backdrop keeps the photograph's grain.
         XCTAssertGreaterThan(detailAfter / max(detailClean, 1e-9), 0.7, report)
         // The braid is kept exactly.
