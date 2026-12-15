@@ -2,6 +2,7 @@
 import Foundation
 import CoreImage
 import CoreGraphics
+import ImageIO
 import RosinaDevelop
 
 /// Which retouching mask to show as a tinted overlay.
@@ -342,17 +343,47 @@ extension RenderEngine {
         let dense = thresholded(boxBlur(foreground, radius: max(2 * scale, 1)), at: 0.75, softness: 0.1)
         let shape = thresholded(maximum(dense, thresholded(person, at: 0.9, softness: 0.05)), at: 0.5, softness: 0.01)
         let body = morphology(morphology(shape, "CIMorphologyMinimum", radius: reach), "CIMorphologyMaximum", radius: reach)
-        let solid = thresholded(body, at: 0.5, softness: 0.05)
+        let opened = thresholded(body, at: 0.5, softness: 0.05)
         // Frizz: not backdrop, outside the body, beside clear backdrop, in the search area.
         let nearBackdrop = thresholded(boxBlur(certain, radius: 4 * reach), at: 0.12, softness: 0.08)
         // Never inside the matte: where Vision is sure it is a person, nothing is frizz.
         let outside = inverted(thresholded(person, at: 0.5, softness: 0.1))
+        // A mat of short frizz along the hairline is dense enough to pass for the body.
+        // It is a thin band just beyond where the matte puts the head's edge. A braid or
+        // lock also starts in that band, but carries on far beyond it: those are kept,
+        // with their roots.
+        let confident = thresholded(person, at: 0.5, softness: 0.1)
+        let band = thresholded(dilated(confident, radius: 5 * reach), at: 0.5, softness: 0.1)
+        let far = multiplied(opened, inverted(thresholded(dilated(confident, radius: 6 * reach), at: 0.5, softness: 0.1)))
+        let long = multiplied(far, thresholded(boxBlur(far, radius: 3 * reach), at: 0.15, softness: 0.05))
+        let kept = thresholded(morphology(long, "CIMorphologyMaximum", radius: 7 * reach), at: 0.5, softness: 0.05)
+        // The mat itself and its fringe hide the backdrop close by: look a little further.
+        let backdropBeyond = thresholded(boxBlur(certain, radius: 10 * reach), at: 0.04, softness: 0.02)
+        let mat = multiplied(multiplied(multiplied(multiplied(multiplied(opened, band), outside), inverted(kept)),
+                                        backdropBeyond), region)
+        let solid = thresholded(multiplied(opened, inverted(thresholded(mat, at: 0.5, softness: 0.2))), at: 0.5, softness: 0.05)
         // Frizz is seen against the backdrop: some backdrop shows around it.
         // Curls lying over a white shirt are surrounded by shirt, and are kept.
         let openAround = thresholded(boxBlur(inverted(foreground), radius: 2 * reach), at: 0.1, softness: 0.05)
         var frizz = multiplied(multiplied(multiplied(multiplied(multiplied(foreground, inverted(solid)), region),
                                                      nearBackdrop), outside), openAround)
+        frizz = maximum(frizz, mat)
         if ProcessInfo.processInfo.environment["ROSINA_FLYAWAY_DEBUG"] != nil {
+            let inBand = multiplied(multiplied(opened, band), region)
+            print(String(format: "[frizz-debug] mat: band %.5f ×outside %.5f ×not-long %.5f ×near %.5f mat %.5f",
+                         maskedMean(inBand, mask: all), maskedMean(multiplied(inBand, outside), mask: all),
+                         maskedMean(multiplied(inBand, inverted(kept)), mask: all),
+                         maskedMean(multiplied(inBand, backdropBeyond), mask: all), maskedMean(mat, mask: all)))
+            if let dir = ProcessInfo.processInfo.environment["ROSINA_FRIZZ_DUMP"] {
+                for (name, img) in [("foreground", foreground), ("opened", opened), ("kept", kept), ("mat", mat), ("solid", solid)] {
+                    if let cg = context.createCGImage(img, from: extent) {
+                        let url = URL(fileURLWithPath: dir).appendingPathComponent("frizz-\(name).png")
+                        if let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) {
+                            CGImageDestinationAddImage(dest, cg, nil); CGImageDestinationFinalize(dest)
+                        }
+                    }
+                }
+            }
             let base = multiplied(multiplied(foreground, inverted(solid)), region)
             print(String(format: "[frizz-debug] seeds: base %.5f ×near %.5f ×outside %.5f ×open %.5f",
                          maskedMean(base, mask: all), maskedMean(multiplied(base, nearBackdrop), mask: all),
